@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetScope GUI 设计原型 v0.2 · 虚构演示数据</title>
+<style>
+:root, :root[data-theme="light"] {
+  --bg:#F3F5F7; --surface:#FFFFFF; --subtle:#F7F9FB; --seg:#F1F4F7; --head:#F4F7FA;
+  --border:#DDE3EA; --border-soft:#E8EDF2; --text:#1B2430; --text-2:#566575; --muted:#8493A3;
+  --accent:#246E8F; --accent-soft:#E6F1F6; --ok:#2B7A5B; --ok-soft:#E7F4EE;
+  --warn:#A66A1F; --warn-soft:#FBF1E3; --err:#B84A45; --err-soft:#FBECEB;
+  --grid:#E8EDF2; --axis:#C9D3DE; --p-http:#B7791F; --p-socks:#64748B;
+  --shadow:0 1px 2px rgba(27,36,48,.04);
+}
+:root[data-theme="dark"] {
+  --bg:#151A20; --surface:#1D242C; --subtle:#232C35; --seg:#27313C; --head:#25303A;
+  --border:#303B47; --border-soft:#2A343F; --text:#E9EFF5; --text-2:#A6B4C2; --muted:#788899;
+  --accent:#59A9C9; --accent-soft:#1D3542; --ok:#4EA883; --ok-soft:#1C352C;
+  --warn:#D29A4C; --warn-soft:#3A2D1E; --err:#E07972; --err-soft:#3C2423;
+  --grid:#2A343F; --axis:#425060; --p-http:#D29A4C; --p-socks:#8FA3B8;
+  --shadow:0 1px 2px rgba(0,0,0,.18);
+}
+* { box-sizing:border-box; }
+html,body { margin:0; padding:0; background:#E9EDF1; color:var(--text);
+  font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }
+.mono { font-family:"Cascadia Mono",Consolas,"SFMono-Regular",monospace; font-variant-numeric:tabular-nums; }
+.stage { padding:14px 18px 28px; }
+.toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px;
+  background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 14px; box-shadow:var(--shadow); }
+.toolbar .brand-mini { font-weight:700; font-size:14px; margin-right:6px; }
+.toolbar .note { font-size:11px; color:var(--muted); margin-left:auto; }
+.tgroup { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--text-2); }
+.seg { display:inline-flex; background:var(--seg); border-radius:7px; padding:3px; gap:2px; }
+.seg button { border:0; background:transparent; color:var(--text-2); font:inherit; font-size:11px;
+  padding:5px 10px; border-radius:5px; cursor:pointer; }
+.seg button.active { background:var(--surface); color:var(--accent); font-weight:700; box-shadow:var(--shadow); }
+.viewport { overflow:auto; }
+.fit-wrap { position:relative; }
+.app { transform-origin:top left; background:var(--bg); color:var(--text);
+  display:flex; border:1px solid var(--border); border-radius:12px; overflow:hidden; box-shadow:0 8px 28px rgba(27,36,48,.08); }
+/* ---------- navigation ---------- */
+.side { width:224px; flex:none; background:var(--surface); border-right:1px solid var(--border);
+  display:flex; flex-direction:column; padding:16px; gap:8px; }
+.brand { display:flex; align-items:center; gap:8px; height:52px; }
+.brand svg { flex:none; }
+.brand-name { font-size:17px; font-weight:700; letter-spacing:-.02em; }
+.brand-tag { font-size:9px; color:var(--text-2); background:var(--seg); border-radius:4px; padding:2px 5px; }
+.nav-cap { font-size:11px; color:var(--muted); padding:12px 8px 4px; }
+.nav { display:flex; flex-direction:column; gap:4px; }
+.nav button { display:flex; align-items:center; gap:10px; border:0; background:transparent; color:var(--text-2);
+  font:inherit; font-size:13px; text-align:left; padding:10px 12px; border-radius:8px; cursor:pointer; }
+.nav button .dot { width:6px; height:6px; border-radius:3px; background:var(--border); flex:none; }
+.nav button.active { background:var(--accent-soft); color:var(--accent); font-weight:700; }
+.nav button.active .dot { background:var(--accent); }
+.side-foot { margin-top:auto; background:var(--subtle); border:1px solid var(--border-soft); border-radius:8px; padding:12px; }
+.side-foot .read-only { color:var(--ok); font-size:11px; font-weight:700; display:flex; align-items:center; gap:7px; }
+.side-foot .tiny { color:var(--muted); font-size:10px; margin:6px 0 10px; }
+/* ---------- main ---------- */
+.main { flex:1; min-width:0; display:flex; flex-direction:column; background:var(--bg); }
+.header { height:72px; flex:none; background:var(--surface); border-bottom:1px solid var(--border);
+  padding:0 24px; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.header h1 { margin:0; font-size:19px; font-weight:700; }
+.header .sub { font-size:11px; color:var(--muted); margin-top:3px; }
+.actions { display:flex; align-items:center; gap:10px; }
+.btn { border:1px solid var(--border); background:var(--surface); color:var(--text); font:inherit;
+  font-size:12px; border-radius:8px; padding:8px 14px; height:36px; cursor:pointer; white-space:nowrap; }
+.btn.primary { background:var(--accent); color:#FFFFFF; border-color:transparent; font-weight:700; }
+.btn.danger { background:var(--surface); color:var(--err); border-color:#D8B4B2; font-weight:700; }
+.btn.ghost { border-color:transparent; color:var(--accent); background:transparent; }
+.content { flex:1; min-height:0; padding:24px; display:flex; flex-direction:column; gap:16px; }
+.card { background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:var(--shadow); }
+.panel-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.panel-title { font-size:14px; font-weight:700; }
+.panel-sub { font-size:11px; color:var(--muted); }
+.pill { display:inline-flex; align-items:center; padding:3px 9px; border-radius:5px; font-size:11px; font-weight:600; }
+.pill.ok { background:var(--ok-soft); color:var(--ok); }
+.pill.warn { background:var(--warn-soft); color:var(--warn); }
+.pill.err { background:var(--err-soft); color:var(--err); }
+.pill.info { background:var(--accent-soft); color:var(--accent); }
+/* ---------- compact config ---------- */
+.cfg { height:88px; flex:none; display:flex; align-items:center; gap:20px; padding:16px; }
+.field { display:flex; flex-direction:column; gap:6px; }
+.field label { font-size:11px; color:var(--text-2); }
+.input { height:38px; border:1px solid var(--border); background:var(--subtle); border-radius:7px;
+  display:flex; align-items:center; gap:8px; padding:0 10px; font-size:12px; }
+.input input { border:0; outline:0; background:transparent; color:var(--text); font:inherit; width:100%; min-width:0; }
+.count-tag { background:var(--accent-soft); color:var(--accent); border-radius:4px; padding:2px 7px; font-size:10px; flex:none; }
+.seg-path { height:38px; display:flex; align-items:center; padding:3px; gap:2px; }
+.seg-path button { border:0; background:transparent; color:var(--text-2); font:inherit; font-size:11px;
+  flex:1; padding:0 10px; border-radius:5px; cursor:pointer; white-space:nowrap; }
+.seg-path button.active { background:var(--surface); color:var(--accent); font-weight:700; box-shadow:var(--shadow); }
+.cfg-note { margin-left:auto; font-size:11px; color:var(--muted); text-align:right; line-height:1.6; }
+/* ---------- KPI ---------- */
+.kpi-row { height:132px; flex:none; display:flex; gap:16px; }
+.status-card { width:432px; flex:none; padding:18px; display:flex; flex-direction:column; gap:10px; }
+.status-head { display:flex; align-items:center; gap:10px; }
+.status-head strong { font-size:18px; }
+.status-dot { width:10px; height:10px; border-radius:50%; background:var(--ok); box-shadow:0 0 0 5px var(--ok-soft); flex:none; }
+.status-dot.warn { background:var(--warn); box-shadow:0 0 0 5px var(--warn-soft); }
+.status-dot.err { background:var(--err); box-shadow:0 0 0 5px var(--err-soft); }
+.status-sub { font-size:12px; color:var(--text-2); }
+.status-foot { font-size:11px; color:var(--muted); }
+.metrics { flex:1; display:flex; align-items:stretch; overflow:hidden; }
+.metric { flex:1; padding:18px; display:flex; flex-direction:column; gap:6px; border-left:1px solid var(--border-soft); min-width:0; }
+.metric:first-child { border-left:0; }
+.metric .lbl { font-size:11px; color:var(--muted); }
+.metric .val { font-size:28px; font-weight:700; line-height:1.1; letter-spacing:-.02em; }
+.metric .unit { font-size:12px; color:var(--muted); font-weight:500; margin-left:3px; }
+.metric .hint { font-size:10px; color:var(--muted); }
+.unknown { color:var(--muted); font-size:16px; }
+/* ---------- chart ---------- */
+.chart-card { height:340px; flex:none; padding:18px; display:flex; flex-direction:column; gap:10px; overflow:hidden; }
+.chart-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.chart-title { font-size:15px; font-weight:700; }
+.mini-seg { display:inline-flex; background:var(--seg); border-radius:6px; padding:3px; gap:2px; }
+.mini-seg button { border:0; background:transparent; color:var(--text-2); font:inherit; font-size:11px; padding:4px 9px; border-radius:4px; cursor:pointer; }
+.mini-seg button.active { background:var(--surface); color:var(--accent); font-weight:700; }
+.legend { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+.legend .item { display:flex; align-items:center; gap:6px; font-size:11px; color:var(--text-2); }
+.legend .line { width:18px; height:0; border-top:2.4px solid; }
+.legend .note { margin-left:auto; font-size:11px; color:var(--muted); }
+.plot-wrap { flex:1; min-height:0; display:flex; gap:8px; }
+.y-axis { width:52px; flex:none; display:flex; flex-direction:column; justify-content:space-between;
+  align-items:flex-end; font-size:10px; color:var(--muted); padding-bottom:16px; }
+.plot-svg { flex:1; min-width:0; width:100%; height:100%; }
+.empty-box { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+  background:var(--subtle); border:1px dashed var(--border); border-radius:8px; color:var(--muted); font-size:12px; text-align:center; }
+/* ---------- bottom zone ---------- */
+.bottom { flex:1; min-height:0; display:flex; gap:16px; }
+.results { flex:1.95; min-width:0; padding:16px; display:flex; flex-direction:column; gap:10px; overflow:hidden; }
+.snapshot { flex:1; min-width:0; padding:16px; display:flex; flex-direction:column; gap:10px; overflow:hidden; }
+.export-group { display:flex; gap:6px; }
+.btn.sm { height:28px; padding:4px 10px; font-size:11px; border-radius:6px; }
+.btn.sm.err { color:var(--err); border-color:#E3C5C3; }
+.table { border:1px solid var(--border-soft); border-radius:6px; overflow:auto; flex:1; }
+table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px; }
+th { background:var(--head); color:var(--text-2); font-weight:700; text-align:left; padding:0 8px; height:32px;
+  border-bottom:1px solid var(--border-soft); white-space:nowrap; }
+td { padding:0 8px; height:32px; border-bottom:1px solid var(--border-soft); color:var(--text-2);
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+tr:last-child td { border-bottom:0; }
+td.ok { color:var(--ok); font-weight:700; }
+td.err { color:var(--err); font-weight:700; }
+td.strong { color:var(--text); }
+.snap-mini { display:flex; flex-direction:column; gap:8px; flex:1; overflow:auto; }
+.snap-mini .row { background:var(--subtle); border:1px solid var(--border-soft); border-left:3px solid var(--accent);
+  border-radius:7px; padding:9px 11px; }
+.snap-mini .k { font-size:12px; font-weight:700; color:var(--text); }
+.snap-mini .v { font-size:10px; color:var(--text-2); margin-top:3px; line-height:1.45; }
+.foot-note { font-size:10px; color:var(--muted); }
+/* ---------- other views ---------- */
+.view { display:none; flex:1; min-height:0; flex-direction:column; gap:16px; }
+.view.active { display:flex; }
+.banner { display:flex; align-items:center; gap:12px; padding:14px; border-radius:10px;
+  background:var(--ok-soft); border:1px solid rgba(43,122,91,.22); color:var(--ok); font-size:12px; line-height:1.5; }
+.snap-grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; flex:1; }
+.snap-card { padding:20px; display:flex; flex-direction:column; gap:12px; }
+.snap-card h2 { margin:0; font-size:15px; display:flex; align-items:center; gap:8px; }
+.snap-card h2 .bar { width:4px; height:20px; border-radius:2px; background:var(--accent); display:inline-block; }
+.kv { display:flex; gap:12px; align-items:center; background:var(--subtle); border:1px solid var(--border-soft);
+  border-radius:6px; padding:0 12px; height:48px; }
+.kv .key { width:160px; flex:none; font-size:12px; color:var(--text-2); font-weight:600; }
+.kv .val { font-size:12px; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.path-groups { display:flex; flex-direction:column; gap:16px; overflow:auto; }
+.group-card { padding:16px; display:flex; flex-direction:column; gap:10px; }
+.group-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
+.gm { background:var(--subtle); border:1px solid var(--border-soft); border-radius:7px; padding:12px; }
+.gm .lbl { font-size:11px; color:var(--muted); }
+.gm .v { font-size:20px; font-weight:700; margin-top:4px; }
+.info-list { display:flex; flex-direction:column; gap:10px; overflow:auto; }
+.info-row { background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:14px 16px;
+  display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.info-row .t { font-weight:700; font-size:13px; }
+.info-row .d { font-size:11px; color:var(--text-2); margin-top:4px; }
+.progress { height:8px; border-radius:4px; background:var(--seg); overflow:hidden; }
+.progress i { display:block; height:100%; background:var(--accent); border-radius:4px; transition:width .25s; }
+.toast { position:fixed; right:20px; bottom:20px; background:var(--text); color:var(--surface);
+  padding:10px 16px; border-radius:8px; font-size:12px; opacity:0; transform:translateY(8px);
+  transition:.2s; pointer-events:none; z-index:99; }
+.toast.show { opacity:1; transform:none; }
+/* ---------- compact / small window ---------- */
+.app.compact .side { width:64px; padding:8px; align-items:center; }
+.app.compact .brand-name, .app.compact .brand-tag, .app.compact .nav-cap,
+.app.compact .nav button span.txt, .app.compact .side-foot { display:none; }
+.app.compact .brand { justify-content:center; height:36px; }
+.app.compact .nav { gap:4px; }
+.app.compact .nav button { flex-direction:column; gap:4px; padding:6px 2px; height:50px; justify-content:center; }
+.app.compact .header { height:56px; padding:0 16px; }
+.app.compact .header h1 { font-size:15px; }
+.app.compact .content { padding:12px; gap:10px; }
+.app.compact .cfg { height:62px; gap:10px; padding:8px 12px; }
+.app.compact .cfg .field label { font-size:10px; }
+.app.compact .cfg .cfg-note { display:none; }
+.app.compact .kpi-row { height:78px; gap:8px; }
+.app.compact .status-card { width:248px; padding:10px 12px; gap:4px; }
+.app.compact .status-head strong { font-size:13px; }
+.app.compact .status-sub, .app.compact .status-foot { font-size:10px; }
+.app.compact .metric { padding:8px; justify-content:center; gap:3px; }
+.app.compact .metric .val { font-size:17px; }
+.app.compact .metric .hint { display:none; }
+.app.compact .chart-card { height:196px; padding:12px; gap:6px; }
+.app.compact .chart-title { font-size:12px; }
+.app.compact .legend .note { display:none; }
+.app.compact .y-axis { width:36px; }
+.app.compact .bottom { gap:0; }
+.app.compact .results, .app.compact .snapshot { display:none; }
+.app.compact .compact-tabs { display:flex; }
+.compact-tabs { display:none; flex:1; min-height:0; flex-direction:column; background:var(--surface);
+  border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.compact-tabs .tabbar { height:34px; background:var(--subtle); border-bottom:1px solid var(--border-soft);
+  display:flex; align-items:stretch; padding:0 12px; gap:16px; }
+.compact-tabs .tabbar button { border:0; background:transparent; color:var(--text-2); font:inherit; font-size:11px;
+  padding:0 2px; cursor:pointer; border-bottom:2px solid transparent; }
+.compact-tabs .tabbar button.active { color:var(--accent); border-bottom-color:var(--accent); font-weight:700; }
+.compact-tabs .tab-body { flex:1; overflow:auto; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="toolbar">
+    <span class="brand-mini">NetScope GUI 设计原型</span>
+    <span class="tgroup">视口
+      <span class="seg" id="viewportSeg">
+        <button data-vp="1080" class="active">1080p · 1920×1080</button>
+        <button data-vp="small">小窗口 · 1024×680</button>
+        <button data-vp="auto">自适应</button>
+      </span>
+    </span>
+    <span class="tgroup">主题
+      <span class="seg" id="themeSeg">
+        <button data-th="light" class="active">浅色</button>
+        <button data-th="dark">深色</button>
+      </span>
+    </span>
+    <span class="tgroup">状态
+      <span class="seg" id="stateSeg">
+        <button data-st="normal" class="active">正常</button>
+        <button data-st="probing">探测中</button>
+        <button data-st="canceled">已取消</button>
+        <button data-st="error">错误态</button>
+        <button data-st="empty">空状态</button>
+        <button data-st="long">长文本</button>
+      </span>
+    </span>
+    <span class="note">虚构演示数据 · 纯本地渲染 · 不发任何网络请求</span>
+  </div>
+  <div class="viewport" id="viewport">
+    <div class="fit-wrap" id="fitWrap">
+      <div class="app" id="app">
+        <!-- SIDEBAR -->
+        <aside class="side">
+          <div class="brand">
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none"><rect x="1" y="1" width="26" height="26" rx="7" fill="var(--accent)"/><path d="M7.5 17.5c2.2-2.8 4.4-2.8 6.6 0s4.4 2.8 6.4 0M7.5 12.2c2.2-2.8 4.4-2.8 6.6 0s4.4 2.8 6.4 0" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span class="brand-name">NetScope</span><span class="brand-tag">v0.2 设计稿</span>
+          </div>
+          <div class="nav-cap">工作台</div>
+          <nav class="nav" id="nav">
+            <button data-nav="overview" class="active"><span class="dot"></span><span class="txt">总览</span></button>
+            <button data-nav="compare"><span class="dot"></span><span class="txt">路径对比</span></button>
+            <button data-nav="snapshot"><span class="dot"></span><span class="txt">系统快照</span></button>
+            <button data-nav="history"><span class="dot"></span><span class="txt">历史记录</span></button>
+            <button data-nav="settings"><span class="dot"></span><span class="txt">设置与隐私</span></button>
+          </nav>
+          <div class="side-foot">
+            <div class="read-only"><svg width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M8 1.8 13.2 4v4.1c0 3-2.1 5.2-5.2 6.1-3.1-.9-5.2-3.1-5.2-6.1V4L8 1.8Z" stroke="currentColor" stroke-width="1.4"/><path d="M5.8 8.1 7.4 9.7l3-3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>只读诊断 · 不修改网络</div>
+            <div class="tiny">虚构演示数据 · 无外网请求 · 无凭据</div>
+            <div class="seg" style="width:100%" id="sideTheme">
+              <button data-th="light" class="active" style="flex:1">浅色</button>
+              <button data-th="dark" style="flex:1">深色</button>
+            </div>
+          </div>
+        </aside>
+        <!-- MAIN -->
+        <div class="main">
+          <header class="header">
+            <div><h1 id="pageTitle">实时总览</h1><div class="sub" id="pageSub">只读诊断 · 所有数据均为虚构演示值</div></div>
+            <div class="actions">
+              <span class="pill info" id="stateBadge" style="display:none">探测中</span>
+              <button class="btn" id="exportTop">导出</button>
+              <button class="btn primary" id="runBtn">开始诊断</button>
+            </div>
+          </header>
+          <div class="content">
+            <!-- CONFIG (all views share compact config) -->
+            <div class="cfg card">
+              <div class="field" style="width:436px">
+                <label>诊断目标（可多目标）</label>
+                <div class="input mono"><input id="targetInput" value="demo.example.net:443   dev.internal.test:8080" spellcheck="false"><span class="count-tag" id="targetCount">2 个</span></div>
+              </div>
+              <div class="field" style="width:312px">
+                <label>对比路径（显式指定）</label>
+                <div class="seg seg-path" id="pathSeg">
+                  <button data-path="direct" class="active">直连</button>
+                  <button data-path="http">HTTP 代理</button>
+                  <button data-path="socks5">SOCKS5 代理</button>
+                </div>
+              </div>
+              <div class="field" style="width:104px"><label>超时 (ms)</label><div class="input mono"><input id="timeoutInput" value="3000" spellcheck="false"></div></div>
+              <div class="field" style="width:104px"><label>样本数</label><div class="input mono"><input id="samplesInput" value="12" spellcheck="false"></div></div>
+              <div class="cfg-note">显式路径探测 · 失败不回退<br>直连不声称绕过系统级 TUN</div>
+            </div>
+
+            <!-- VIEW: OVERVIEW -->
+            <div class="view active" id="view-overview">
+              <div class="kpi-row">
+                <div class="status-card card">
+                  <div class="status-head"><span class="status-dot" id="statusDot"></span><strong id="statusText">链路正常</strong><span class="pill ok" id="statusPill">直连 · HTTP 200</span></div>
+                  <div class="status-sub" id="statusSub">2 个目标 · 24 个样本 · 最近完成 19:02:14</div>
+                  <div class="status-foot" id="statusFoot">实际路径：直连（未声明绕过系统级 TUN）</div>
+                </div>
+                <div class="metrics card" id="metrics"></div>
+              </div>
+              <div class="chart-card card">
+                <div class="chart-head">
+                  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                    <span class="chart-title">延迟趋势（按目标 × 路径分组）</span>
+                    <span class="mini-seg" id="targetTabs">
+                      <button data-target="demo.example.net:443" class="active mono">demo.example.net:443</button>
+                      <button data-target="dev.internal.test:8080" class="mono">dev.internal.test:8080</button>
+                    </span>
+                  </div>
+                  <span class="mini-seg" id="rangeTabs">
+                    <button data-range="5m" class="active">近 5 分钟</button>
+                    <button data-range="15m">15 分钟</button>
+                    <button data-range="1h">1 小时</button>
+                  </span>
+                </div>
+                <div class="legend">
+                  <span class="item"><i class="line" style="border-color:var(--accent)"></i>直连</span>
+                  <span class="item"><i class="line" style="border-color:var(--p-http)"></i>HTTP 代理</span>
+                  <span class="item"><i class="line" style="border-color:var(--p-socks);border-top-style:dashed"></i>SOCKS5 代理</span>
+                  <span class="note">每条曲线仅统计单一目标 + 单一路径；样本 &lt;3 显示未知，失败样本不计入均值</span>
+                </div>
+                <div class="plot-wrap" id="plotWrap"></div>
+              </div>
+              <div class="bottom">
+                <div class="results card">
+                  <div class="panel-head">
+                    <div><span class="panel-title">详细结果与导出</span> <span class="panel-sub">最近 24 条 · 虚构演示</span></div>
+                    <div class="export-group">
+                      <button class="btn sm" data-export="csv">导出 CSV</button>
+                      <button class="btn sm" data-export="json">导出 JSON</button>
+                      <button class="btn sm err" id="clearBtn">清空结果</button>
+                    </div>
+                  </div>
+                  <div class="table" id="resultsTable"></div>
+                  <div class="foot-note">导出仅包含当前结果快照与脱敏字段；本地历史与导出均不上传网络</div>
+                </div>
+                <div class="snapshot card">
+                  <div class="panel-head">
+                    <div><span class="panel-title">系统快照摘要</span> <span class="pill ok" style="margin-left:6px">已脱敏</span></div>
+                    <button class="btn ghost sm" data-nav="snapshot">查看完整快照</button>
+                  </div>
+                  <div class="snap-mini" id="snapMini"></div>
+                  <div class="foot-note">人类可读卡片替代原始 JSON；地址取自 RFC 5737 / 3849 文档保留段</div>
+                </div>
+              </div>
+              <div class="compact-tabs">
+                <div class="tabbar" id="compactTabBar">
+                  <button data-ctab="results" class="active">详细结果</button>
+                  <button data-ctab="snapshot">系统快照摘要</button>
+                  <button data-ctab="export">导出</button>
+                </div>
+                <div class="tab-body" id="compactTabBody"></div>
+              </div>
+            </div>
+
+            <!-- VIEW: COMPARE -->
+            <div class="view" id="view-compare">
+              <div class="banner">按<strong>目标 × 显式路径</strong>分组对比。每条路径显示实际路径与失败原因；显式路径不可达时只报告该路径错误，禁止静默回退直连。</div>
+              <div class="path-groups" id="pathGroups" style="flex:1"></div>
+            </div>
+
+            <!-- VIEW: SNAPSHOT -->
+            <div class="view" id="view-snapshot">
+              <div class="banner">仅通过系统 API 只读查看网卡、DNS、路由与代理配置；不输出原始 JSON，IP 与 MAC 均已脱敏，所有示例地址取自 RFC 5737 / 3849 文档保留段。</div>
+              <div class="snap-grid" id="snapGrid"></div>
+              <div class="foot-note">边界提示：显式直连探测不代表绕过系统级 TUN；本工具不修改系统代理或路由配置。</div>
+            </div>
+
+            <!-- VIEW: HISTORY -->
+            <div class="view" id="view-history">
+              <div class="banner">本地 NDJSON 历史仅保存在用户目录，导出需主动点击；不上传日志、IP 或凭据。以下为虚构演示条目。</div>
+              <div class="info-list" id="historyList"></div>
+            </div>
+
+            <!-- VIEW: SETTINGS -->
+            <div class="view" id="view-settings">
+              <div class="banner">设计边界：C++20 / Qt6，仅保留现有 core / platform / storage / CLI 边界；本轮为独立 GUI 设计原型，不改动现有实现。</div>
+              <div class="info-list">
+                <div class="info-row"><div><div class="t">主题一致性</div><div class="d">浅色与深色使用同一套语义令牌；卡片、图表坐标轴、图例、状态胶囊同步切换。</div></div><span class="pill info">已覆盖</span></div>
+                <div class="info-row"><div><div class="t">图表数据分组</div><div class="d">修复 refresh_chart 只取 stats[0] 与混合数据冒充对比的问题，逐目标 / 逐路径独立取值。</div></div><span class="pill ok">核心修复</span></div>
+                <div class="info-row"><div><div class="t">隐私与公开前替换</div><div class="d">docs/assets/gui-preview.png 已替换为虚构数据设计预览，不含真实网卡、内网 IP 或 MAC。</div></div><span class="pill ok">已处理</span></div>
+                <div class="info-row"><div><div class="t">窗口缩放与 DPI</div><div class="d">100% / 125% / 150% 与 1024×680 小窗口均保留导航、主操作、坐标轴、单位与图例。</div></div><span class="pill info">待实机验收</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+// ---------- FICTIONAL DATA ONLY (RFC 5737 / 3849 documentation ranges) ----------
+const TARGETS = ["demo.example.net:443", "dev.internal.test:8080"];
+const PATHS = [
+  {id:"direct", label:"直连", color:"var(--accent)", dash:""},
+  {id:"http", label:"HTTP 代理", color:"var(--p-http)", dash:""},
+  {id:"socks5", label:"SOCKS5 代理", color:"var(--p-socks)", dash:"4 3"}
+];
+// Each series is strictly ONE target × ONE path. No mixed series anywhere.
+const SERIES = {
+  "demo.example.net:443|direct": [38,41,44,39,42,46,43,40,45,42,41,44],
+  "demo.example.net:443|http":   [96,104,112,118,108,122,126,115,120,128,119,124],
+  "demo.example.net:443|socks5": [118,132,145,138,152,160,149,156,162,158,148,154],
+  "dev.internal.test:8080|direct": [21,23,25,22,24,26,23,22,25,24,23,24],
+  "dev.internal.test:8080|http":   [72,78,84,81,88,92,86,90,84,87,85,89],
+  "dev.internal.test:8080|socks5": [null,null,null,null,null,null,null,null,null,null,null,null]
+};
+const TIMES = ["19:00","19:01","19:02","19:03","19:04","19:05"];
+const RESULTS = [
+  ["19:02:14","demo.example.net:443","直连","12 ms","正常","38 ms","200","41 ms","成功","—"],
+  ["19:02:08","demo.example.net:443","HTTP 代理","18 ms","正常","104 ms","200","109 ms","成功","延迟偏高"],
+  ["19:01:52","dev.internal.test:8080","SOCKS5 代理","超时","被禁","超时","—","—","失败","代理不可达，不回退"],
+  ["19:01:40","dev.internal.test:8080","直连","9 ms","正常","22 ms","200","24 ms","成功","—"],
+  ["19:01:31","demo.example.net:443","直连","11 ms","正常","36 ms","200","39 ms","成功","—"],
+  ["19:01:12","demo.example.net:443","HTTP 代理","16 ms","正常","99 ms","200","103 ms","成功","—"]
+];
+const COLS = [[76,"时间"],[210,"目标"],[110,"实际路径"],[68,"DNS"],[74,"ICMP"],[72,"TCP"],[72,"HTTPS"],[74,"p50"],[74,"结果"],[168,"说明"]];
+const SNAP_MINI = [
+  ["网卡","演示以太网 1 · 已连接","IPv4 192.0.2.24/24 · IPv6 2001:db8::24 · MAC 已隐藏"],
+  ["DNS","主 192.0.2.53 · 备 192.0.2.54","文档保留地址示例 · 无真实解析服务器"],
+  ["默认路由","网关 192.0.2.1 · 跃点 25","接口 演示以太网 1 · IPv4/IPv6 双栈示例"],
+  ["系统代理","已启用（虚构示例）","HTTP 127.0.0.1:8899 · 绕过列表 3 项 · 未修改配置"]
+];
+const SNAP_DETAIL = [
+  ["网卡","已连接","#ok",[["接口名称","演示以太网 1"],["链路状态","已连接 · 1.0 Gbps（示例）"],["IPv4 地址","192.0.2.24/24 · 文档保留段"],["IPv6 地址","2001:db8::24/64 · 文档保留段"],["MAC 地址","已脱敏，仅保留厂商前缀示例"]]],
+  ["DNS","2 个服务器","#info",[["主 DNS","192.0.2.53（文档保留地址）"],["备用 DNS","192.0.2.54（文档保留地址）"],["配置来源","手动配置（虚构示例）"],["连接后缀","demo.example.net（示例）"],["隐私说明","不记录真实查询内容与解析历史"]]],
+  ["默认路由","双栈","#info",[["IPv4 默认路由","0.0.0.0/0 → 192.0.2.1"],["IPv6 默认路由","::/0 → 2001:db8::1"],["绑定接口","演示以太网 1"],["跃点数","25"],["说明","疑似 TUN 网关仅作标注，不作绕行承诺"]]],
+  ["系统代理","已启用（示例）","#warn",[["代理类型","系统代理只读快照（WinINET）"],["HTTP 代理","127.0.0.1:8899"],["HTTPS 代理","127.0.0.1:8899"],["绕过列表","3 条 · 示例 *.internal.test"],["边界提示","显式直连不绕过系统级 TUN；不修改配置"]]]
+];
+const HISTORY = [
+  ["19:02","demo.example.net:443","直连","成功","p50 41 ms · 12 样本"],
+  ["19:01","demo.example.net:443","HTTP 代理","成功","p50 109 ms · 8 样本"],
+  ["19:01","dev.internal.test:8080","SOCKS5 代理","失败","ProxyFailure · raw_code 10060"],
+  ["18:58","dev.internal.test:8080","直连","成功","p50 24 ms · 10 样本"]
+];
+const state = { vp:"1080", theme:"light", st:"normal", nav:"overview", target:TARGETS[0], range:"5m", path:"direct", ctab:"results", progress:0, timer:null };
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+function toast(msg) { const t=$("#toast"); t.textContent=msg; t.classList.add("show"); setTimeout(()=>t.classList.remove("show"), 2200); }
+function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+function applyTheme() {
+  document.documentElement.setAttribute("data-theme", state.theme);
+  $$('#themeSeg button, #sideTheme button').forEach(b => b.classList.toggle("active", b.dataset.th === state.theme));
+}
+function fit() {
+  const vp = $("#viewport").clientWidth - 2;
+  let w, h = null;
+  if (state.vp === "1080") { w = 1920; h = 1080; }
+  else if (state.vp === "small") { w = 1024; h = 680; }
+  else { w = Math.max(860, vp); }
+  const app = $("#app");
+  app.style.width = w + "px";
+  app.style.height = h ? h + "px" : "auto";
+  app.classList.toggle("compact", w <= 1100);
+  const scale = h ? Math.min(1, vp / w) : 1;
+  app.style.transform = "scale(" + scale + ")";
+  $("#fitWrap").style.height = (h ? h * scale : app.offsetHeight) + "px";
+  app.style.marginBottom = "0";
+  renderCompactTabs();
+}
+function setNav(nav) {
+  state.nav = nav;
+  $$('#nav button').forEach(b => b.classList.toggle("active", b.dataset.nav === nav));
+  const titles = {overview:["实时总览","只读诊断 · 所有数据均为虚构演示值"],compare:["路径对比","按目标与显式路径分组，禁止静默回退"],snapshot:["系统快照","只读采集 · 全部为文档保留地址示例 · 敏感字段脱敏"],history:["历史记录","本地 NDJSON · 仅脱敏摘要"],settings:["设置与隐私","独立开源项目 · 边界与验收说明"]};
+  $("#pageTitle").textContent = titles[nav][0]; $("#pageSub").textContent = titles[nav][1];
+  $$('.view').forEach(v => v.classList.toggle("active", v.id === "view-" + nav));
+  renderCompactTabs();
+}
+function renderMetrics() {
+  const el = $("#metrics");
+  if (state.st === "empty" || state.st === "canceled") {
+    el.innerHTML = [["成功率","未知","","近 5 分钟 · 样本不足"],["延迟 p50","未知","","需要 ≥3 样本"],["延迟 p95","未知","","需要 ≥3 样本"],["丢包","未知","","ICMP 样本不足"],["抖动","未知","","相邻 RTT 波动"]]
+      .map(m => `<div class="metric"><div class="lbl">${m[0]}</div><div class="val unknown">${m[1]}</div><div class="hint">${m[3]}</div></div>`).join("");
+    return;
+  }
+  const ms = [["成功率","96.4","%","var(--ok)","近 5 分钟 · 24 样本"],["延迟 p50","42","ms","var(--text)","中位响应时间"],["延迟 p95","118","ms","var(--text)","慢请求上界"],["丢包","1.2","%","var(--text-2)","ICMP 回显统计"],["抖动","8.4","ms","var(--text-2)","相邻 RTT 波动"]];
+  el.innerHTML = ms.map(m => `<div class="metric"><div class="lbl">${m[0]}</div><div class="val" style="color:${m[3]}">${m[1]}<span class="unit">${m[2]}</span></div><div class="hint">${m[4]}</div></div>`).join("");
+}
+function renderStatus() {
+  const dot = $("#statusDot"), txt = $("#statusText"), pill = $("#statusPill"), sub = $("#statusSub"), foot = $("#statusFoot");
+  dot.className = "status-dot"; pill.className = "pill";
+  if (state.st === "probing") { dot.classList.add("warn"); txt.textContent="正在探测"; pill.classList.add("warn"); pill.textContent="进行中"; sub.textContent="已完成 " + state.progress + " / 12 个样本 · 1920 毫秒超时"; foot.textContent="主操作已切换为「取消诊断」，已完成结果实时可见"; }
+  else if (state.st === "canceled") { dot.classList.add("warn"); txt.textContent="已取消"; pill.classList.add("warn"); pill.textContent="已停止"; sub.textContent="取消于 19:02:21 · 保留 7 条有效样本"; foot.textContent="样本不足的分组显示「未知」，不显示半截成功率"; }
+  else if (state.st === "error") { dot.classList.add("err"); txt.textContent="显式路径失败"; pill.classList.add("err"); pill.textContent="SOCKS5 代理不可达"; sub.textContent="ProxyFailure · raw_code 10060 · 实际路径 SOCKS5 代理"; foot.textContent="按设计未回退直连；请检查代理配置或切换为直连后重试"; }
+  else if (state.st === "empty") { dot.classList.add("warn"); txt.textContent="暂无诊断数据"; pill.classList.add("info"); pill.textContent="等待开始"; sub.textContent="填写目标与显式路径后点击「开始诊断」"; foot.textContent="样本 <3 时成功率、p50、p95 一律显示「未知」"; }
+  else { txt.textContent="链路正常"; pill.classList.add("ok"); pill.textContent="直连 · HTTP 200"; sub.textContent="2 个目标 · 24 个样本 · 最近完成 19:02:14"; foot.textContent="实际路径：直连（未声明绕过系统级 TUN）"; }
+  const run = $("#runBtn"), badge = $("#stateBadge");
+  if (state.st === "probing") { run.textContent="取消诊断"; run.className="btn danger"; badge.style.display="inline-flex"; badge.className="pill warn"; badge.textContent="探测中 · " + state.progress + "/12"; }
+  else { run.textContent="开始诊断"; run.className="btn primary"; badge.style.display="none"; }
+}
+function percentile(arr, q) {
+  const s = arr.filter(v => v !== null && v !== undefined).sort((a,b)=>a-b);
+  if (s.length < 3) return "未知";
+  const idx = Math.min(s.length-1, Math.ceil(q * s.length) - 1);
+  return s[idx] + " ms";
+}
+function renderChart() {
+  const wrap = $("#plotWrap");
+  if (state.st === "empty") { wrap.innerHTML = `<div class="empty-box"><strong>暂无趋势数据</strong><div>在上方配置目标与显式路径后点击「开始诊断」生成首个样本；样本不足 3 个时统计值显示「未知」。</div></div>`; return; }
+  if (state.st === "error" && state.path === "socks5") { wrap.innerHTML = `<div class="empty-box"><strong style="color:var(--err)">当前路径无有效延迟样本</strong><div>ProxyFailure · raw_code 10060 · 显式 SOCKS5 代理不可达，未回退直连，因此不生成曲线。</div></div>`; return; }
+  const activePaths = state.st === "error" ? PATHS.filter(p => p.id !== "socks5") : PATHS;
+  const count = {"5m":12,"15m":10,"1h":8}[state.range];
+  const times = {"5m":TIMES,"15m":["18:50","18:55","19:00","19:02","19:04","19:05"],"1h":["18:05","18:20","18:35","18:50","19:00","19:05"]}[state.range];
+  const W = 800, H = 172, top=8, bottom=152, left=12, right=792, maxV = 200;
+  const y = v => bottom - (v / maxV) * (bottom - top);
+  let svg = `<svg class="plot-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="延迟趋势图">`;
+  for (const v of [0,50,100,150,200]) svg += `<line x1="${left}" y1="${y(v)}" x2="${right}" y2="${y(v)}" stroke="${v===0?'var(--axis)':'var(--grid)'}" stroke-width="1"/>`;
+  [0,1,2,3,4,5].forEach(i => { const x = left + (right-left)*i/5; svg += `<line x1="${x}" y1="${top}" x2="${x}" y2="${bottom}" stroke="var(--grid)" stroke-width="1"/>`; });
+  for (const p of activePaths) {
+    const raw = SERIES[state.target + "|" + p.id] || [];
+    const vals = raw.slice(0, count);
+    if (vals.every(v => v === null)) continue;
+    const pts = [];
+    vals.forEach((v,i) => { if (v === null) return; const x = left + (right-left) * (i / Math.max(1, count-1)); pts.push(x.toFixed(1)+","+y(v).toFixed(1)); });
+    if (pts.length) svg += `<polyline points="${pts.join(" ")}" fill="none" stroke="${p.color}" stroke-width="2.2" ${p.dash?`stroke-dasharray="${p.dash}"`:""} stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  svg += `</svg>`;
+  const xrow = `<div style="display:flex;justify-content:space-between;font-size:10px;color:var(--muted)" class="mono"><span>${times[0]}</span><span>${times[1]}</span><span>${times[2]}</span><span>${times[3]}</span><span>${times[4]}</span><span>${times[5]}</span></div>`;
+  wrap.innerHTML = `<div class="y-axis mono"><span>ms</span><span>200</span><span>150</span><span>100</span><span>50</span><span>0</span></div><div style="flex:1;min-width:0;display:flex;flex-direction:column">${svg}${xrow}</div>`;
+}
+function renderTable() {
+  const rows = state.st === "empty" ? [] : (state.st === "long" ? [["19:02:19","very-long-subdomain-name.example-internal-network.test:8443","SOCKS5 代理","超时","被禁","超时","—","—","失败","代理握手超时，TLS 证书链校验失败（Schannel SEC_E_CERT_EXPIRED），未执行任何静默回退"]].concat(RESULTS) : RESULTS);
+  let html = "<table><colgroup>" + COLS.map(c=>`<col style="width:${c[0]}px">`).join("") + "</colgroup><thead><tr>" + COLS.map(c=>`<th>${c[1]}</th>`).join("") + "</tr></thead><tbody>";
+  if (!rows.length) html += `<tr><td colspan="10" style="height:100px;text-align:center;color:var(--muted)">暂无结果 · 点击「开始诊断」生成样本</td></tr>`;
+  for (const r of rows) html += "<tr>" + r.map((v,i) => {
+    let cls = ""; if (v === "成功" || v === "正常") cls="ok"; else if (v === "失败" || v === "被禁") cls="err"; else if (i === 1) cls="strong";
+    return `<td class="${cls}" title="${esc(v)}">${esc(v)}</td>`;
+  }).join("") + "</tr>";
+  $("#resultsTable").innerHTML = html + "</tbody></table>";
+}
+function renderSnapMini() {
+  $("#snapMini").innerHTML = SNAP_MINI.map(s => `<div class="row"><div class="k">${s[0]} · ${s[1]}</div><div class="v">${s[2]}</div></div>`).join("");
+}
+function renderSnapGrid() {
+  $("#snapGrid").innerHTML = SNAP_DETAIL.map(c => `<div class="snap-card card"><h2><span class="bar"></span>${c[0]}<span class="pill ${c[2].slice(1)}" style="margin-left:auto">${c[1]}</span></h2>${c[3].map(kv=>`<div class="kv"><span class="key">${kv[0]}</span><span class="val" title="${esc(kv[1])}">${esc(kv[1])}</span></div>`).join("")}</div>`).join("");
+}
+function renderCompare() {
+  const groups = [
+    ["直连","direct","var(--accent)","实际路径：直连（未继承系统代理，不声称绕过系统级 TUN）",[["成功率","98.2%"],["p50","32 ms"],["p95","76 ms"],["丢包","0.6%"],["抖动","7.1 ms"]]],
+    ["HTTP 代理","http","var(--p-http)","实际路径：显式 HTTP 代理 127.0.0.1:8899（虚构示例）",[["成功率","94.6%"],["p50","108 ms"],["p95","186 ms"],["丢包","1.8%"],["抖动","14.2 ms"]]],
+    ["SOCKS5 代理","socks5","var(--p-socks)","实际路径：显式 SOCKS5 代理 127.0.0.1:8899 · 失败时不回退",[["成功率","未知"],["p50","未知"],["p95","未知"],["丢包","未知"],["抖动","未知"]]]
+  ];
+  $("#pathGroups").innerHTML = groups.map(g => `<div class="group-card card"><div class="panel-head"><div><span class="panel-title" style="color:${g[2]}">${g[0]}</span> <span class="panel-sub">${g[3]}</span></div><span class="pill ${g[1]==='socks5'?'err':'ok'}">${g[1]==='socks5'?'ProxyFailure · 不可达':'可用'}</span></div><div class="group-grid">${g[4].map(m=>`<div class="gm"><div class="lbl">${m[0]}</div><div class="v ${m[1]==='未知'?'unknown':''}">${m[1]}</div></div>`).join("")}</div></div>`).join("");
+}
+function renderHistory() {
+  $("#historyList").innerHTML = HISTORY.map(h => `<div class="info-row"><div><div class="t mono">${h[0]} · ${h[1]} · ${h[2]}</div><div class="d mono">${h[4]}</div></div><span class="pill ${h[3]==='成功'?'ok':'err'}">${h[3]}</span></div>`).join("");
+}
+function renderCompactTabs() {
+  const body = $("#compactTabBody"); if (!body) return;
+  $$('#compactTabBar button').forEach(b => b.classList.toggle("active", b.dataset.ctab === state.ctab));
+  if (state.ctab === "results") body.innerHTML = $("#resultsTable").innerHTML;
+  else if (state.ctab === "snapshot") body.innerHTML = `<div style="padding:12px" class="snap-mini">${$("#snapMini").innerHTML}</div>`;
+  else body.innerHTML = `<div style="padding:16px;display:flex;flex-direction:column;gap:10px"><div style="font-weight:700">导出当前脱敏结果快照</div><div class="export-group"><button class="btn sm" data-export="csv">导出 CSV</button><button class="btn sm" data-export="json">导出 JSON</button></div><div class="foot-note">仅在本地生成文件，不上传网络；含真实数据前需先脱敏。</div></div>`;
+}
+function renderAll() { applyTheme(); renderStatus(); renderMetrics(); renderChart(); renderTable(); renderSnapMini(); renderSnapGrid(); renderCompare(); renderHistory(); fit(); }
+function applyState(st) {
+  state.st = st;
+  $$('#stateSeg button').forEach(b => b.classList.toggle("active", b.dataset.st === st));
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  if (st === "probing") { state.progress = 3; renderAll(); state.timer = setInterval(() => { state.progress = Math.min(12, state.progress+1); renderStatus(); if (state.progress >= 12) { clearInterval(state.timer); state.timer=null; } }, 650); }
+  else renderAll();
+}
+function download(name, content, mime) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], {type:mime})); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+  toast("已导出虚构演示快照：" + name);
+}
+function doExport(kind) {
+  if (kind === "csv") download("netscope-demo-snapshot.csv", "\uFEFF" + [COLS.map(c=>c[1]).join(",")].concat(RESULTS.map(r=>r.map(v=>`"${v.replace(/"/g,'""')}"`).join(","))).join("\n"), "text/csv;charset=utf-8");
+  else download("netscope-demo-snapshot.json", JSON.stringify({note:"Fictional demo data only",targets:TARGETS,results:RESULTS}, null, 2), "application/json");
+}
+// events
+$$('#viewportSeg button').forEach(b => b.onclick = () => { state.vp=b.dataset.vp; $$('#viewportSeg button').forEach(x=>x.classList.toggle('active', x===b)); fit(); });
+$$('#themeSeg button, #sideTheme button').forEach(b => b.onclick = () => { state.theme=b.dataset.th; applyTheme(); });
+$$('#stateSeg button').forEach(b => b.onclick = () => applyState(b.dataset.st));
+$$('#nav button, [data-nav]').forEach(b => b.onclick = () => setNav(b.dataset.nav));
+$$('#targetTabs button').forEach(b => b.onclick = () => { state.target=b.dataset.target; $$('#targetTabs button').forEach(x=>x.classList.toggle('active',x===b)); renderChart(); });
+$$('#rangeTabs button').forEach(b => b.onclick = () => { state.range=b.dataset.range; $$('#rangeTabs button').forEach(x=>x.classList.toggle('active',x===b)); renderChart(); });
+$$('#pathSeg button').forEach(b => b.onclick = () => { state.path=b.dataset.path; $$('#pathSeg button').forEach(x=>x.classList.toggle('active',x===b)); renderChart(); });
+$$('#compactTabBar button').forEach(b => b.onclick = () => { state.ctab=b.dataset.ctab; renderCompactTabs(); });
+$$('[data-export], #exportTop').forEach(b => b.onclick = () => doExport(b.dataset.export || "csv"));
+$("#runBtn").onclick = () => applyState(state.st === "probing" ? "canceled" : "probing");
+$("#clearBtn").onclick = () => applyState("empty");
+$("#targetInput").oninput = (e) => { const n = e.target.value.trim().split(/\s+/).filter(Boolean).length; $("#targetCount").textContent = Math.max(1,n) + " 个"; };
+window.addEventListener("resize", fit);
+renderAll();
+</script>
+</body>
+</html>

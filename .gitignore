@@ -1,0 +1,27 @@
+# Build outputs
+/build/
+/out/
+/.qt/
+/.tools/
+/aqtinstall.log
+*.obj
+*.lib
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.suo
+*.user
+*.vcxproj.user
+.vs/
+
+# Local history / captured diagnostics / temporary exports
+.netscope-data/
+artifacts/
+*.csv
+*.jsonl
+
+# Editor / OS files
+.idea/
+.vscode/
+Thumbs.db

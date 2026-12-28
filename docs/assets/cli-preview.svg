@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="415" viewBox="0 0 980 415">
+<rect width="100%" height="100%" fill="#181c22"/>
+<text x="18" y="26" fill="#78c8a0" font-family="Consolas, Microsoft YaHei, monospace" font-size="13">NetScope 0.1 | Windows CLI | Release | 2026-12-28 (虚构演示输出)</text>
+<line x1="18" y1="38" x2="962" y2="38" stroke="#37414e"/>
+<text x="18" y="54" fill="#82beff" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">C:\project\NetScope&gt; netscope_cli.exe snapshot</text>
+<text x="18" y="73" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">=== 只读系统快照 (2026-12-28T10:02:12.064Z) ===</text>
+<text x="18" y="92" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示以太网 1 (UP) mac=**:**:**:**:**:**</text>
+<text x="18" y="111" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 192.0.2.24</text>
+<text x="18" y="130" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示适配器 9 (DOWN) mac=**:**:**:**:**:**</text>
+<text x="18" y="149" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 169.254.1.10</text>
+<text x="18" y="168" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示适配器 10 (DOWN) mac=**:**:**:**:**:**</text>
+<text x="18" y="187" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 169.254.1.11</text>
+<text x="18" y="206" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示 WLAN (UP) mac=**:**:**:**:**:**</text>
+<text x="18" y="225" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 198.51.100.24</text>
+<text x="18" y="244" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示蓝牙网络 (DOWN) mac=**:**:**:**:**:**</text>
+<text x="18" y="263" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 169.254.1.12</text>
+<text x="18" y="282" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: 演示以太网 2 (DOWN) mac=**:**:**:**:**:**</text>
+<text x="18" y="301" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  IPv4: 169.254.1.13</text>
+<text x="18" y="320" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">网卡: Loopback Pseudo-Interface 1 (UP) mac=**:**:**:**:**:**</text>
+<text x="18" y="339" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12"></text>
+<text x="18" y="358" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">C:\project\NetScope&gt; netscope_cli.exe probe --target 127.0.0.1:54988 --url http://127.0.0.1:54988/health -</text>
+<text x="18" y="377" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  -samples 3 --json --no-history</text>
+<text x="18" y="377" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">离线/本机模式：仅探测本机或私网目标，未授权公网访问。</text>
+<text x="18" y="396" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">{&quot;allow_public_net&quot;:false,&quot;generated_at&quot;:&quot;2026-12-28T10:02:12.382Z&quot;,&quot;note&quot;:&quot;Read-only diagnostics. Direct path c</text>
+<text x="18" y="415" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  annot bypass OS-level TUN.&quot;,&quot;results&quot;:[{&quot;actual_path&quot;:&quot;direct [WinHTTP NO_PROXY, no system proxy inheritance]&quot;</text>
+<text x="18" y="434" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  ,&quot;error_code&quot;:&quot;Ok&quot;,&quot;error_message&quot;:&quot;&quot;,&quot;error_stage&quot;:&quot;&quot;,&quot;host&quot;:&quot;127.0.0.1&quot;,&quot;http_status&quot;:200,&quot;http_ttfb_ms&quot;:19,</text>
+<text x="18" y="453" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  &quot;icmp_interpretation&quot;:&quot;icmp_ok&quot;,&quot;icmp_received&quot;:3,&quot;icmp_rtt_ms&quot;:[0,0,0],&quot;icmp_sent&quot;:3,&quot;path&quot;:&quot;direct&quot;,&quot;port&quot;:5</text>
+<text x="18" y="472" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  4988,&quot;raw_code&quot;:0,&quot;stages&quot;:[{&quot;duration_ms&quot;:0,&quot;error_code&quot;:&quot;Ok&quot;,&quot;error_message&quot;:&quot;&quot;,&quot;http_status&quot;:0,&quot;name&quot;:&quot;dns&quot;</text>
+<text x="18" y="491" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  ,&quot;ok&quot;:true,&quot;raw_code&quot;:0},{&quot;duration_ms&quot;:262,&quot;error_code&quot;:&quot;Ok&quot;,&quot;error_message&quot;:&quot;&quot;,&quot;http_status&quot;:0,&quot;name&quot;:&quot;icmp&quot;</text>
+<text x="18" y="510" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  ,&quot;ok&quot;:true,&quot;raw_code&quot;:0},{&quot;duration_ms&quot;:1,&quot;error_code&quot;:&quot;Ok&quot;,&quot;error_message&quot;:&quot;&quot;,&quot;http_status&quot;:0,&quot;name&quot;:&quot;tcp_tar</text>
+<text x="18" y="529" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  get&quot;,&quot;ok&quot;:true,&quot;raw_code&quot;:0},{&quot;duration_ms&quot;:19,&quot;error_code&quot;:&quot;Ok&quot;,&quot;error_message&quot;:&quot;&quot;,&quot;http_status&quot;:200,&quot;name&quot;:&quot;</text>
+<text x="18" y="548" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  http&quot;,&quot;ok&quot;:true,&quot;raw_code&quot;:0}],&quot;success&quot;:true,&quot;target_id&quot;:&quot;127.0.0.1:54988&quot;,&quot;target_label&quot;:&quot;127.0.0.1:54988&quot;,&quot;</text>
+<text x="18" y="567" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  tcp_connect_ms&quot;:1,&quot;timestamp&quot;:&quot;2026-12-28T10:02:12.098Z&quot;,&quot;total_duration_ms&quot;:283}],&quot;stats&quot;:[{&quot;error_counts&quot;:nu</text>
+<text x="18" y="586" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  ll,&quot;jitter_ms&quot;:0,&quot;loss_rate&quot;:0,&quot;p50_ms&quot;:null,&quot;p95_ms&quot;:null,&quot;path&quot;:&quot;direct&quot;,&quot;samples&quot;:1,&quot;success_rate&quot;:1,&quot;targe</text>
+<text x="18" y="605" fill="#e1e8f0" font-family="Consolas, Microsoft YaHei, monospace" font-size="12">  t_id&quot;:&quot;127.0.0.1:54988&quot;,&quot;window_seconds&quot;:60}]}</text>
+</svg>
