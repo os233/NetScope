@@ -82,3 +82,10 @@ if(NETSCOPE_ENABLE_GUI)
   endif()
 endif()
 message(STATUS "NetScope GUI: ${NETSCOPE_GUI_STATUS}")
+
+# Install only NetScope's own binaries and license; Qt is supplied separately.
+install(TARGETS netscope_cli RUNTIME DESTINATION .)
+if(TARGET netscope_gui)
+  install(TARGETS netscope_gui RUNTIME DESTINATION .)
+endif()
+install(FILES LICENSE DESTINATION .)

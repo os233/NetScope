@@ -107,3 +107,15 @@ New-Item -ItemType Directory -Force -Path $env:NETSCOPE_DATA_DIR | Out-Null
 
 - [架构与数据流](docs/architecture.md) · [界面与动效](docs/design/gui-motion.md) · [后端优化设计](docs/design/backend-flow.md)
 - [离线测试、性能对照与 Windows 桌面复测](docs/acceptance.md) · [开发计划](docs/development-plan.md) · [项目约束](AGENTS.md)
+
+## 开源协议
+
+NetScope 自有源码及文档采用 [MIT License](LICENSE)。复制、修改或重新分发时，请保留原版权与 MIT 许可声明。
+
+构建好的 NetScope 程序可通过 CMake 安装到本地独立目录，许可证会随程序一起安装：
+
+```powershell
+cmake --install build\release --config Release --prefix out\NetScope
+```
+
+Qt 6 GUI 需要另行安装兼容的 Qt 运行库；本命令仅安装 NetScope 自有可执行文件和 LICENSE，不打包 Qt DLL 或 Visual C++ 运行库。使用已安装 Qt 时可将其 `bin` 目录加入 `PATH`。若另行分发 Qt 或其他第三方组件，应遵守各自许可证；MIT 不覆盖这些组件。参见 [Qt 授权说明](https://doc.qt.io/qt-6/licensing.html) 和 [Qt 开源许可义务](https://www.qt.io/development/open-source-lgpl-obligations)。
