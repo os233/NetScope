@@ -1,9 +1,8 @@
 #include "Json.hpp"
-#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <sstream>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -75,10 +74,10 @@ void dump_value(const Json::Value& v, std::string& out) {
         } else if constexpr (std::is_same_v<T, double>) {
             if (!std::isfinite(x)) out += "null";
             else {
-                std::ostringstream ss;
-                ss.precision(10);
-                ss << x;
-                out += ss.str();
+                char buf[64];
+                const auto [end, error] = std::to_chars(buf, buf + sizeof(buf), x, std::chars_format::general);
+                if (error != std::errc{}) throw std::length_error("JSON number buffer exceeded");
+                out.append(buf, end);
             }
         } else if constexpr (std::is_same_v<T, std::string>) {
             dump_string(x, out);
@@ -108,8 +107,7 @@ class Parser {
 public:
     explicit Parser(const std::string& s) : s_(s) {}
     std::optional<Json> parse() {
-        skip();
-        auto v = parse_value();
+        auto v = parse_value(0);
         if (!v) return std::nullopt;
         skip();
         if (pos_ != s_.size()) return std::nullopt;
@@ -117,9 +115,13 @@ public:
     }
 private:
     void skip() {
-        while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+        while (pos_ < s_.size()) {
+            const char c = s_[pos_];
+            if (c != ' ' && c != '\t' && c != '\r' && c != '\n') return;
+            ++pos_;
+        }
     }
-    std::optional<Json> parse_value() {
+    std::optional<Json> parse_value(unsigned depth) {
         skip();
         if (pos_ >= s_.size()) return std::nullopt;
         char c = s_[pos_];
@@ -128,12 +130,69 @@ private:
             if (!str) return std::nullopt;
             return Json(std::move(*str));
         }
-        if (c == '{') return parse_object();
-        if (c == '[') return parse_array();
+        if (c == '{' || c == '[') {
+            if (depth >= 64) return std::nullopt;
+            return c == '{' ? parse_object(depth + 1) : parse_array(depth + 1);
+        }
+        if (c == '-' || (c >= '0' && c <= '9')) return parse_number();
         if (s_.compare(pos_, 4, "true") == 0) { pos_ += 4; return Json(true); }
         if (s_.compare(pos_, 5, "false") == 0) { pos_ += 5; return Json(false); }
         if (s_.compare(pos_, 4, "null") == 0) { pos_ += 4; return Json(nullptr); }
-        return parse_number();
+        return std::nullopt;
+    }
+    bool hex_quad(unsigned& value) {
+        if (s_.size() - pos_ < 4) return false;
+        const char* start = s_.data() + pos_;
+        const auto [end, error] = std::from_chars(start, start + 4, value, 16);
+        if (error != std::errc{} || end != start + 4) return false;
+        pos_ += 4;
+        return true;
+    }
+    bool read_escape(std::string& out) {
+        unsigned code = 0;
+        if (!hex_quad(code)) return false;
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            if (s_.compare(pos_, 2, "\\u") != 0) return false;
+            pos_ += 2;
+            unsigned low = 0;
+            if (!hex_quad(low) || low < 0xDC00 || low > 0xDFFF) return false;
+            code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        } else if (code >= 0xDC00 && code <= 0xDFFF) {
+            return false;
+        }
+        if (code < 0x80) {
+            out.push_back(static_cast<char>(code));
+        } else {
+            if (code < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+            } else {
+                if (code < 0x10000) {
+                    out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+                } else {
+                    out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+                    out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+                }
+                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+            }
+            out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+        }
+        return true;
+    }
+    bool read_utf8(unsigned char lead, std::string& out) {
+        if (lead < 0xC2 || lead > 0xF4) return false;
+        const unsigned count = lead < 0xE0 ? 1u : lead < 0xF0 ? 2u : 3u;
+        if (s_.size() - pos_ < count) return false;
+        unsigned code = lead & (0x3Fu >> count);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto next = static_cast<unsigned char>(s_[pos_ + i]);
+            if ((next & 0xC0) != 0x80) return false;
+            code = (code << 6) | (next & 0x3F);
+        }
+        if ((count == 2 && code < 0x800) || (count == 3 && code < 0x10000) ||
+            (code >= 0xD800 && code <= 0xDFFF) || code > 0x10FFFF) return false;
+        out.append(s_, pos_ - 1, count + 1);
+        pos_ += count;
+        return true;
     }
     std::optional<std::string> parse_string() {
         if (pos_ >= s_.size() || s_[pos_] != '"') return std::nullopt;
@@ -142,6 +201,12 @@ private:
         while (pos_ < s_.size()) {
             char c = s_[pos_++];
             if (c == '"') return out;
+            const auto byte = static_cast<unsigned char>(c);
+            if (byte < 0x20) return std::nullopt;
+            if (byte >= 0x80) {
+                if (!read_utf8(byte, out)) return std::nullopt;
+                continue;
+            }
             if (c != '\\') { out.push_back(c); continue; }
             if (pos_ >= s_.size()) return std::nullopt;
             char e = s_[pos_++];
@@ -152,53 +217,48 @@ private:
                 case 'n': out.push_back('\n'); break;
                 case 'r': out.push_back('\r'); break;
                 case 't': out.push_back('\t'); break;
-                case 'u': {
-                    if (pos_ + 4 > s_.size()) return std::nullopt;
-                    unsigned code = 0;
-                    for (int i = 0; i < 4; ++i) {
-                        char h = s_[pos_++];
-                        code <<= 4;
-                        if (h >= '0' && h <= '9') code |= static_cast<unsigned>(h - '0');
-                        else if (h >= 'a' && h <= 'f') code |= static_cast<unsigned>(h - 'a' + 10);
-                        else if (h >= 'A' && h <= 'F') code |= static_cast<unsigned>(h - 'A' + 10);
-                        else return std::nullopt;
-                    }
-                    if (code < 0x80) out.push_back(static_cast<char>(code));
-                    else out += "?";
+                case 'b': out.push_back('\b'); break;
+                case 'f': out.push_back('\f'); break;
+                case 'u':
+                    if (!read_escape(out)) return std::nullopt;
                     break;
-                }
                 default: return std::nullopt;
             }
         }
         return std::nullopt;
     }
+    bool digits() {
+        const auto start = pos_;
+        while (pos_ < s_.size() && s_[pos_] >= '0' && s_[pos_] <= '9') ++pos_;
+        return pos_ != start;
+    }
     std::optional<Json> parse_number() {
-        std::size_t begin = pos_;
-        if (pos_ < s_.size() && s_[pos_] == '-') ++pos_;
-        while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+        const auto begin = pos_;
+        if (s_[pos_] == '-') ++pos_;
+        if (pos_ < s_.size() && s_[pos_] == '0') ++pos_;
+        else if (!digits()) return std::nullopt;
         if (pos_ < s_.size() && s_[pos_] == '.') {
             ++pos_;
-            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+            if (!digits()) return std::nullopt;
         }
         if (pos_ < s_.size() && (s_[pos_] == 'e' || s_[pos_] == 'E')) {
             ++pos_;
             if (pos_ < s_.size() && (s_[pos_] == '+' || s_[pos_] == '-')) ++pos_;
-            while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+            if (!digits()) return std::nullopt;
         }
-        if (begin == pos_) return std::nullopt;
-        try {
-            return Json(std::stod(s_.substr(begin, pos_ - begin)));
-        } catch (...) {
-            return std::nullopt;
-        }
+        double value = 0;
+        const char* end = s_.data() + pos_;
+        const auto result = std::from_chars(s_.data() + begin, end, value);
+        if (result.ec != std::errc{} || result.ptr != end) return std::nullopt;
+        return Json(value);
     }
-    std::optional<Json> parse_array() {
+    std::optional<Json> parse_array(unsigned depth) {
         ++pos_; // [
         Json::Array arr;
         skip();
         if (pos_ < s_.size() && s_[pos_] == ']') { ++pos_; return Json(std::move(arr)); }
         for (;;) {
-            auto v = parse_value();
+            auto v = parse_value(depth);
             if (!v) return std::nullopt;
             arr.push_back(std::move(*v));
             skip();
@@ -208,20 +268,21 @@ private:
             ++pos_;
         }
     }
-    std::optional<Json> parse_object() {
+    std::optional<Json> parse_object(unsigned depth) {
         ++pos_; // {
         Json::Object obj;
         skip();
         if (pos_ < s_.size() && s_[pos_] == '}') { ++pos_; return Json(std::move(obj)); }
         for (;;) {
+            skip();
             auto key = parse_string();
             if (!key) return std::nullopt;
             skip();
             if (pos_ >= s_.size() || s_[pos_] != ':') return std::nullopt;
             ++pos_;
-            auto v = parse_value();
+            auto v = parse_value(depth);
             if (!v) return std::nullopt;
-            obj[std::move(*key)] = std::move(*v);
+            if (!obj.emplace(std::move(*key), std::move(*v)).second) return std::nullopt;
             skip();
             if (pos_ >= s_.size()) return std::nullopt;
             if (s_[pos_] == '}') { ++pos_; return Json(std::move(obj)); }
@@ -237,6 +298,7 @@ private:
 
 std::string Json::dump() const {
     std::string out;
+    if (is_object()) out.reserve(512);
     dump_value(value_, out);
     return out;
 }

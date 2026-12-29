@@ -1,110 +1,109 @@
 # NetScope
 
-Windows 原生只读网络诊断工具，用于排查「开启代理后国内网页、游戏、开发服务变慢」的原因。
+NetScope 是 Windows 上的只读网络诊断工具。遇到网页、游戏或开发服务变慢时，可以对同一目标比较直连、HTTP 代理和 SOCKS5 代理的成功率与延迟，再结合系统快照查看默认路由、DNS 和代理设置。
 
-- **不是 VPN / 代理客户端**，不启动代理、不修改系统网络配置（路由表、DNS、代理设置、防火墙、hosts、注册表）。
-- 仅做 DNS 查询、ICMP Echo、TCP Connect、HTTP(S) GET 主动探测与只读系统快照。
-- C++20 + CMake + Windows SDK（Winsock2 / Iphlpapi / WinHTTP / Schannel）；Qt6 Widgets GUI 已启用并实机验证。
+默认仅接受本机或私网 IP。程序按需发起 DNS 查询、ICMP Echo、TCP 连接和 HTTP(S) GET，不启动代理，不修改系统网络配置。支持 Qt 6 桌面端和命令行。
 
-## 安装与构建（Windows 11 / MSVC x64）
+![NetScope 路径对比页，展示直连、HTTP 代理和 SOCKS5 代理三组延迟趋势与分组指标](docs/assets/gui-preview.png)
 
-前置：Visual Studio 2022 BuildTools（MSVC 14.44+，含 Windows SDK 10.0.26100+）、CMake ≥ 3.20、Git。无需 vcpkg 或第三方运行库。
+*图为 Release 版界面用离线样本渲染的示例。每条路径有 24 个样本，数值仅用于演示。*
+
+## 构建与启动
+
+在 Windows 上安装 Visual Studio 2022 Build Tools 的 C++ 工具链、Windows SDK 和 CMake 3.20 或更高版本。以下命令在仓库根目录用 PowerShell 执行。实测环境为 Windows 11 x64、MSVC 14.44、Windows SDK 10.0.26100 和 Qt 6.8.3 Widgets。
+
+### 桌面端与命令行
+
+将 `$qt` 指向本机 Qt 的 MSVC x64 安装目录。仓库不包含 Qt 二进制文件。配置输出应包含 `NetScope GUI: enabled`。如果 CMake 找不到 Qt，会跳过桌面端目标。
 
 ```powershell
-cd D:\project\NetScope
-cmake -S . -B build\debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Debug
-cmake --build build\debug --config Debug
-ctest --test-dir build\debug -C Debug --output-on-failure
-
-cmake -S . -B build\release -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
-cmake --build build\release --config Release
+$qt = Join-Path $PWD '.qt\6.8.3\msvc2022_64'
+cmake -S . -B build\release -G "Visual Studio 17 2022" -A x64 `
+  -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt"
+cmake --build build\release --config Release --parallel 4
 ctest --test-dir build\release -C Release --output-on-failure
-```
-
-产物：`build\release\Release\netscope_cli.exe` 与 `build\release\src\gui\Release\netscope_gui.exe`。静态检查：Debug 配置默认启用 MSVC `/analyze:quiet`（可用 `-DNETSCOPE_ENABLE_ANALYZE=OFF` 关闭）。
-
-**GUI 依赖**：Qt 6.8.3 Widgets（MSVC2022 x64，LGPL-3.0-only / GPL-3.0，通过 aqt 获取 Qt 官方二进制）已安装在项目内 `.qt\`，未写入系统 PATH。重新配置时加上 `-DCMAKE_PREFIX_PATH="D:\project\NetScope\.qt\6.8.3\msvc2022_64"` 即可启用 `netscope_gui`；双击或运行 `start-gui.ps1` 启动（脚本仅在当前进程临时注入 Qt 目录）。未安装 Qt6 时 GUI 目标自动跳过，CLI 与测试不受影响。
-
-## 使用说明
-
-```powershell
-# 1) 只读系统快照（网卡 / IPv4·IPv6 / 默认路由 / DNS / 系统代理，MAC 与凭据脱敏）
-netscope_cli.exe snapshot
-
-# 2) 本机/离线探测（默认禁止公网目标）
-netscope_cli.exe probe --target 127.0.0.1:8080 --url http://127.0.0.1:8080/health --samples 5
-
-# 3) 同一目标对比直连与显式代理（明确标注实际路径，失败不静默回退）
-netscope_cli.exe probe --target 127.0.0.1:8080 --url http://127.0.0.1:8080/health `
-  --http-proxy http://127.0.0.1:7890 --socks5-proxy socks5://127.0.0.1:1080 `
-  --timeout 3000 --samples 5 --concurrency 4 --export-csv result.csv --export-json result.json
-
-# 4) 用户显式允许的低频公网诊断（默认少量国内/海外开发服务；可自定义 --target）
-netscope_cli.exe probe --allow-public-net --json
-
-# 5) 查看本地历史与主动导出（历史仅存本机 %LOCALAPPDATA%\NetScope\history.jsonl）
-netscope_cli.exe history --window 60 --export-csv history.csv
-netscope_cli.exe export --input "%LOCALAPPDATA%\NetScope\history.jsonl" --format json --output history.json
-```
-
-`Ctrl+C` 可取消正在运行的探测。样本 < 3 时 p50/p95 显示「未知」（JSON 为 `null`）。
-
-### GUI 使用（Qt6 Widgets v2）
-
-```powershell
+$env:PATH = "$qt\bin;" + $env:PATH
 .\start-gui.ps1
 ```
 
-- 左侧导航：**总览 / 路径对比 / 系统快照 / 历史记录 / 设置与隐私**；右上角「开始诊断 / 取消诊断」为唯一主操作，深浅色切换位于侧栏底部。
-- 配置区支持多目标（逗号或空格分隔）、HTTP(S) URL、直连 / HTTP 代理 / SOCKS5 代理多选、超时、ICMP 样本、并发与「允许公网（低频）」；与 CLI 共用 `core::parse_target_spec` / `validate_url` / `parse_proxy_spec` 校验，非法输入直接弹窗阻断，默认禁止公网目标，显式代理失败绝不静默回退直连。
-- 首页展示连接状态卡与成功率（真实成功/总数分子分母）、延迟 p50、延迟 p95、丢包、抖动，以及按「目标 × 路径 × 脱敏实际代理节点」隔离的延迟趋势（含纵轴 ms、横轴真实数据时间窗、图例、空/加载/错误态；失败样本不混入延迟，样本 < 3 显示「未知」）。
-- 「路径对比」提供更细的目标 × 路径 × 实际代理节点分组卡片，同协议不同代理端口独立统计；「系统快照」把网卡 / IPv4·IPv6 / 默认路由 / DNS / 系统代理渲染为脱敏卡片（IP 仅保留首段、MAC 仅保留 OUI、凭据移除），不再直接堆 JSON。
-- 「详细结果与导出」独立区域提供 CSV / JSON 主动导出；本地历史写入失败时显示一次明确提示并保留当前结果可导出，不刷屏、不静默丢失。「历史记录」读取本地 NDJSON 历史并可导出/清空。可用环境变量 `NETSCOPE_DATA_DIR` 指定隔离数据目录（例如验收时指向 `artifacts\acceptance-data`）；默认位于 `%LOCALAPPDATA%\NetScope`。
-- 公网门槛：GUI 与 CLI 对诊断目标、显式 HTTP/SOCKS5 代理端点及 URL 主机执行同一套纯地址判断；默认关闭公网时仅接受严格本机/私网 IP 字面量（回环、RFC1918、链路本地、IPv6 ULA、IPv4 映射地址；不接受 `localhost` 或任何主机名，避免 hosts/解析器覆盖或二次解析越界），所有探测阶段复用同一固定字面量，范围门禁不执行同步 `getaddrinfo`（不存在不受超时/取消约束的解析）。RFC 2606 保留域名在默认模式于 `scope` 阶段直接拒绝；`probe_dns` 提供零网络调用的无网络 DNS 失败模拟。显式 `--allow-public-net` / 勾选「允许公网（低频）」模式不变；TLS 证书与主机名验证不绕过。
-- 响应式：宽窗口并排显示结果与快照，窄窗口/高 DPI 切换紧凑网格并允许滚动；支持 100% / 125% / 150% DPI 与深浅色一致主题。
+使用上面的项目内 Qt 目录时，`start-gui.ps1` 会自动将 Qt 的 `bin` 加入当前进程的 `PATH`，可省略设置 `$env:PATH` 的那一行。桌面程序位于 `build\release\src\gui\Release\netscope_gui.exe`。Debug 构建与 MSVC 静态分析的命令见[验收记录](docs/acceptance.md)。
 
-### 本地隔离 mock 验收（不访问公网）
+### 仅构建命令行
 
 ```powershell
-# 终端 A：仅监听 127.0.0.1 的离线模拟服务
+cmake -S . -B build\cli -G "Visual Studio 17 2022" -A x64 -DNETSCOPE_ENABLE_GUI=OFF
+cmake --build build\cli --config Release --parallel 4
+ctest --test-dir build\cli -C Release --output-on-failure
+```
+
+## 桌面端使用
+
+启动即进入总览，单击或按 Esc 可以跳过入场动画。输入目标和可选的 HTTP(S) 地址，在「更多配置」中选择路径、超时、ICMP 样本数与并发上限，然后点击「开始诊断」。多个目标用逗号或空格分隔，URL 按目标顺序填写。
+
+| 页面 | 常用操作 |
+| --- | --- |
+| 总览 | 查看任务进度、成功率和延迟趋势。右上角可取消诊断或导出本次会话。「清空结果」仅影响本次会话。 |
+| 路径对比 | 按目标、协议和实际代理端点查看曲线与明细。切换时间窗或 p50 / p95 会同步更新总览。 |
+| 系统快照 | 查看网卡、地址、默认路由、DNS 与系统代理的脱敏摘要。切换外观会复用已采集的快照。 |
+| 历史记录 | 后台读取本地记录。列表和搜索限最近 300 条，导出覆盖近 365 天的全部有效记录，不受搜索词影响。 |
+| 设置与隐私 | 切换浅色和深色，控制公网许可与历史写入。清空本地历史需单独确认。 |
+
+启动时跟随 Windows 动画偏好。在「设置与隐私 → 外观与动效」打开「减弱动效」，可在本次会话中关闭转场、粒子和回弹，同时保留进度与结果提示。详见[交互动效说明](docs/design/gui-motion.md)。
+
+## 用本机样本试跑
+
+在第一个 PowerShell 窗口启动仓库自带的模拟服务。看到 `MOCK_READY` 后保持窗口打开，完成试跑后按回车退出。
+
+```powershell
 .\build\release\tests\Release\netscope_mock_harness.exe
-
-# 终端 B：以隔离数据目录启动 GUI
-$env:NETSCOPE_DATA_DIR = "D:\project\NetScope\artifacts\acceptance-data\gui-final"
-.\start-gui.ps1
 ```
 
-Mock 端口：`8080`（HTTP 200）、`8081`（HTTP 207 / 40ms）、`18080`（HTTP 代理 207）、`18082`（第二 HTTP 代理，验证同协议不同端点统计隔离）、`11080`（SOCKS5 代理）、`18081`（黑洞超时/取消）、`18443`（自签名 TLS）。验收记录见 `docs/acceptance.md`、`artifacts/acceptance-data/gui-final/gui_acceptance_report.json`，以及复核后回归证据 `artifacts/acceptance-data/regression/gui_regression_report.json` 与 `artifacts/acceptance-data/regression-unwritable/unwritable_history_report.json`（截图见 `artifacts/screenshots/regression/`）。
+在第二个窗口进入仓库根目录。下面的示例把数据写到独立目录，使用直连和两个本机模拟代理。若只构建了命令行，将两个窗口中 `build\release` 换成 `build\cli`。
 
-### 运行截图
+```powershell
+$cli = '.\build\release\Release\netscope_cli.exe'
+$env:NETSCOPE_DATA_DIR = Join-Path $PWD 'artifacts\demo'
+New-Item -ItemType Directory -Force -Path $env:NETSCOPE_DATA_DIR | Out-Null
 
-![NetScope GUI v2 实机预览（脱敏）](docs/assets/gui-preview.png)
+& $cli probe --target 127.0.0.1:8080 --url http://127.0.0.1:8080/health `
+  --http-proxy http://127.0.0.1:18080 --socks5-proxy socks5://127.0.0.1:11080 `
+  --timeout 3000 --samples 5 --concurrency 4
 
-> GUI 图：Release 版 `netscope_gui.exe` 在「路径对比」视图的实机窗口，数据来自本机回环隔离 mock（`127.0.0.1:8080` 的 direct / HTTP 代理 / SOCKS5 代理真实样本），不含真实网卡名、内网 IP 或代理凭据。更多深浅色、失败态、小窗口与 DPI 截图见 `artifacts/screenshots/`。
+& $cli history --window 60 --export-csv "$env:NETSCOPE_DATA_DIR\recent.csv"
+& $cli export --input "$env:NETSCOPE_DATA_DIR\history.jsonl" `
+  --format json --output "$env:NETSCOPE_DATA_DIR\history.json"
+```
 
-![NetScope CLI 实机输出](docs/assets/cli-preview.svg)
+在同一窗口运行 `.\start-gui.ps1` 即可查看隔离历史。模拟服务还提供延迟响应（8081）、另一个 HTTP 代理（18082）、超时（18081）和自签名 TLS（18443）。关闭这个 PowerShell 窗口后，目录设置不会影响下次启动。
 
-> CLI 图：Release 版 `netscope_cli.exe` 在本机回环模拟服务上的实机终端输出（已脱敏）。
+### 命令行速查
 
-## 数据隐私
+| 命令或选项 | 用途 |
+| --- | --- |
+| `snapshot` | 读取本机网卡、路由、DNS 和代理设置。命令行输出可能含本机地址，分享前请检查。 |
+| `probe` | 直连默认启用。可重复指定 `--target`、`--http-proxy` 和 `--socks5-proxy`。`--samples` 控制 ICMP 次数。Ctrl+C 请求取消，已完成结果保留，重复目标的任务独立计数。 |
+| `--no-history` | 本轮探测不写入历史。`--export-csv` 和 `--export-json` 可分别指定导出文件。 |
+| `history` | 默认读取近 365 天。`--window SEC` 限制读取和导出范围，`--stats-window SEC` 只调整统计窗口。 |
+| `export` | 从指定的 NDJSON 文件转换全部有效记录，支持 `--format csv` 和 `--format json`。输入、历史和输出文件须避免相互覆盖。 |
 
-- 不上传任何网络日志、IP、代理凭据；无遥测、无外发通道。
-- 代理凭据仅存在于当前进程内存，不写入历史、CSV 或 JSON；URL 凭据在快照与导出中统一脱敏；网卡 MAC 仅保留 OUI 前 3 字节。
-- 不做端口扫描、抓包或流量劫持；TLS 证书验证默认开启，未设置任何忽略证书错误标志。
+![NetScope CLI 回环模拟服务输出，已脱敏](docs/assets/cli-preview.svg)
 
-## 诊断局限
+## 数据与网络边界
 
-1. **直连不能绕过系统级 TUN / 路由表**：`direct` 仅表示本进程显式禁用 WinHTTP 代理继承（NO_PROXY）；若系统路由或全局 TUN 接管全部出站流量，探测结果反映的是 TUN 后的真实链路，工具不会声称绕过。
-2. **ICMP 被禁 ≠ 网络不通**：ICMP 超时而 TCP 可达时标注 `icmp_timeout_tcp_reachable`；ICMP 目的不可达/TTL 超时标注路由不可达；两者皆超时时保留「无法区分」。
-3. **代理路径差异**：HTTP 代理由独立 Winsock 客户端实现（`http://` 用 absolute-form GET，`https://` 用 CONNECT 隧道 + Schannel TLS），不经过 WinHTTP 的代理回退机制；SOCKS5 使用 RFC1928 CONNECT（主机名走远端 DNS 即 socks5h 语义；默认私网模式传入已校验 IP 字面量，代理端不再解析域名）并支持隧道内 TLS 证书验证；ICMP 不经过代理。
-4. **样本与时间窗**：单次探测存在抖动，p50/p95 需要至少 3 个成功样本；真实网络结论请以多次低频测量为准，不以公网单次结果作断言。
-5. **当前未实测**：ICMPv6（IPv6 目标可探测 TCP/HTTP）；公网目标实测尚未批准，GUI 与 CLI 默认仅接受严格私网 IP 字面量，保留测试域名在 `scope` 阶段被拒绝，离线 DNS 失败由零网络调用的 `probe_dns` 模拟（`DnsFailure`），不以公网请求作为验收条件。
+- 本地历史默认保存在 `%LOCALAPPDATA%\NetScope\history.jsonl`。可用 `NETSCOPE_DATA_DIR` 指定数据目录，命令行可用 `--data-dir` 覆盖。读写错误会单独提示，历史写入失败时仍可导出当前会话。
+- 不上传日志，无遥测。代理凭据只用于当前探测，不写入历史、CSV 或 JSON。网卡 MAC 只保留前三字节。导出文件可包含诊断目标与实际路径，分享前请检查。
+- 默认模式对目标、URL 主机和显式代理端点使用相同的地址检查。请用 `127.0.0.1` 等 IP 字面量，`localhost` 等主机名会被拒绝。访问公网需主动勾选「允许公网（低频）」或传入 `--allow-public-net`。
+- 显式代理失败会显示实际路径及错误，不自动转为直连。TLS 证书与主机名校验持续启用。工具不做端口扫描、抓包或流量劫持。
 
-## 文档
+## 如何读懂结果
 
-- [开发计划](docs/development-plan.md) · [架构说明](docs/architecture.md) · [验收标准](docs/acceptance.md) · [项目约束](AGENTS.md)
+1. **直连与系统路由**　`direct` 表示本次请求禁用 WinHTTP 代理继承。系统路由或全局 TUN 仍可能接管流量。
+2. **ICMP 和可达性**　ICMP 不经过代理。ICMP 超时而 TCP 可达时显示 `icmp_timeout_tcp_reachable`。ICMPv6 尚未完整验证。
+3. **代理与 DNS**　显式代理路径在本机解析代理端点，目标主机名交给代理。HTTP 代理对 HTTPS 使用 CONNECT 隧道，SOCKS5 使用 RFC 1928 CONNECT，两种路径均校验隧道内的 TLS 证书。
+4. **延迟与状态码**　`http_ttfb_ms` 从请求开始计到完整响应头可读，含连接、代理握手和 TLS，不等待正文。HTTP 404 / 500 说明收到响应，仍需检查业务状态。显式 HTTP 代理返回 407 计为失败。
+5. **统计范围**　总成功率汇总所有任务。延迟和 ICMP 指标按目标与实际路径分组，失败样本不计入延迟。有效延迟样本少于 3 个时，p50 / p95 显示「未知」，JSON 对应值为 `null`。
 
-### 指标口径与显式代理
-- HTTP 延迟为从发起本次 HTTP 请求（含本次连接、代理握手及 TLS）到完整响应头可读的耗时，不等待正文；兼容 JSON 字段仍为 http_ttfb_ms。HTTP 404/500 表示收到 HTTP 响应，不代表业务健康；明确 HTTP 代理 407 拒绝计为失败。
-- 代理路径仅本机解析代理端点，目标交由显式代理解析；默认严格私网 IP 门禁不变。URL 的查询参数用于本次请求，片段不发送，不保存目标 URL。
-- 概览总成功率汇总全部探测；延迟和 ICMP 指标只在同一目标 × 实际路径分组内计算，不跨组混算，多组请看路径对比。
+## 开发与验证
+
+- [架构与数据流](docs/architecture.md) · [界面与动效](docs/design/gui-motion.md) · [后端优化设计](docs/design/backend-flow.md)
+- [离线测试、性能对照与 Windows 桌面复测](docs/acceptance.md) · [开发计划](docs/development-plan.md) · [项目约束](AGENTS.md)

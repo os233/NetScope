@@ -92,3 +92,198 @@ GUI 回归报告：`artifacts/acceptance-data/regression/gui_regression_report.j
 - 独立 `build/httpsfix-release` 全目标构建成功，Release CTest 6/6（6.08s）。新测试与原测试均通过。既有运行中的 GUI 未被覆盖。
 - 修复后 Debug 真实直连/HTTP 各 1/1 HTTP 200；Release 三轮直连、HTTP CONNECT、SOCKS5 共 9/9 HTTP 200。单次 HTTP 响应头耗时（ms）p50 分别约 253.07、298.35、306.49；仅这三个样本、同一目标、当时网络条件，不代表长期性能、全球 IP 纯净度或 TUN 之外直连。
 - 没有新增真实站点名单、凭据或真实用户历史；仍未完整验证 ICMPv6、长时压力、多网络/所有 OS DNS/ICMP 取消场景。
+
+## I. NetScope 五页与动效（2026-12-29）
+
+基线为 `main@cf00260`。本轮为当前会话分阶段自检，范围是 `src/gui`、`tests/test_gui.cpp` 和设计验收记录。保留现有 Qt 6.8.3 Widgets 与 MSVC x64，未引入第三方依赖。启动直接进入总览，入场可单击或按 Esc 跳过。未增加账号体系或回车快捷键。各动作和减弱动效行为见 [界面设计](design/gui-motion.md)。
+
+### 构建和回归
+
+在项目根目录执行以下命令。Qt、测试临时文件与数据目录均在项目内，环境变量只影响当前测试进程及子进程。
+
+```powershell
+$qt = Join-Path (Get-Location).Path '.qt\6.8.3\msvc2022_64'
+$env:PATH = "$qt\bin;" + $env:PATH
+$env:TEMP = Join-Path (Get-Location).Path 'artifacts\gui-motion\temp'
+$env:TMP = $env:TEMP
+$env:NETSCOPE_DATA_DIR = Join-Path (Get-Location).Path 'artifacts\gui-motion\data'
+New-Item -ItemType Directory -Force -Path $env:TEMP, $env:NETSCOPE_DATA_DIR | Out-Null
+
+cmake -S . -B build/release -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt"
+cmake --build build/release --config Release --parallel 4
+ctest --test-dir build/release -C Release --output-on-failure --timeout 45
+cmake -S . -B build/debug -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Debug "-DCMAKE_PREFIX_PATH=$qt"
+cmake --build build/debug --config Debug --parallel 3
+ctest --test-dir build/debug -C Debug --output-on-failure --timeout 60
+```
+
+| 配置 | 配置、构建、CTest 退出码 | CTest | 既有用例 | 界面断言 | CTest 总时间 |
+| --- | --- | --- | --- | --- | --- |
+| 改造前 Release | 0 / 0 / 0 | 6/6 | 43/43 | 未加入 | 5.77 s |
+| 最终 Release | 0 / 0 / 0 | 7/7 | 43/43 | 38/38 | 13.44 s |
+| 最终 Debug | 0 / 0 / 0 | 7/7 | 43/43 | 38/38 | 17.83 s |
+| 全新目录 Release | 0 / 0 / 0 | 7/7 | 43/43 | 38/38 | 13.42 s |
+
+两种配置的最终构建均为零告警，Debug 包含 MSVC `/analyze:quiet`。另将上述 Release 命令的构建目录改为全新的 `build/gui-motion-check`，从配置开始完整复验。日志根目录为本机 `artifacts/gui-motion/`，包括 `base-release-*.log`、`debug-integration-configure.log`、`final-release-*.log`、`final-debug-*.log`、`clean-release-*.log` 和 `final-tests-summary.txt`。
+
+先加断言复现了切换目标曲线未刷新、切换主题重建快照、复合代理地址脱敏不完整。随后复现了五位延迟值截断、空表残留半截表头、失败与取消误报样本不足、数据到达后状态卡跳动和主题短暂双选。对应失败轮次 CTest 退出码 8，日志见 `red-release-ctest.log`、`red-privacy-ctest.log`、`edge-red-ctest.log`、`geometry-red-ctest.log`、`exclusive-red-ctest.log`。最终原断言和新增断言均通过。
+
+### 交互与显示
+
+- GUI 测试与程序链接同一份 `netscope_widgets`。使用 Qt 的 `offscreen` 平台，启动前设置 Windows 字体目录并检查中文字符可用。测试数据放在各自创建的 `QTemporaryDir`。预览在显示窗口前替换两处网卡快照内容，只含示例地址、回环和测试目录。
+- 运行 `gui.offline` 在 920×600、1024×680、1210×700、1280×720、1440×900 和 1920×1080 六种逻辑尺寸切换五页，反复跨过紧凑布局临界值。除可独立滚动的数据表外，未检出页面横向溢出。验证了切换主题和导航、打断动效、减弱动效、长地址、59999.9 ms 宽度和图表悬停恢复。
+- 本地 HTTP 模拟服务连续 3/3 次返回 200，正确更新本轮计数、成功率与分位数。在回环等待中切到另一页并更换主题后取消，控件恢复可用，关闭历史写入时文件大小不变。另验证了公网默认关闭、无效输入、历史搜索命中 4/8 条、清空会话保留历史、确认删除时默认取消、历史写入故障只弹一次并保留两条结果。
+- Release 在默认 100% 及额外 125%、150%、200% 离屏缩放各通过 38/38 条界面断言，退出码均为 0。100%、125%、150% 各渲染 24 张 PNG。复验命令示例如下。
+
+```powershell
+$gui = '.\build\release\src\gui\Release\netscope_gui_tests.exe'
+foreach ($factor in @('1.25', '1.50', '2.00')) {
+    $env:QT_SCALE_FACTOR = $factor
+    & $gui
+    if ($LASTEXITCODE -ne 0) { throw "GUI check failed at $factor" }
+}
+$env:QT_SCALE_FACTOR = '1'
+$output = Join-Path (Get-Location).Path 'artifacts\gui-motion\final-release'
+New-Item -ItemType Directory -Force -Path $output | Out-Null
+& $gui --render $output
+```
+
+### 同条件主题切换对照
+
+从 `cf00260` 提取基线到隔离目录，基线和现版分别链接同一份最小测试程序。Release、Qt 6.8.3、离屏 100%、1440×900、8 条模拟样本、两个目标。每轮启动新进程，用 `QElapsedTimer` 测量调用 `set_dark_theme` 到同步返回的时间，明暗交替 6 次，每次间隔 440 ms。共 4 轮，交替安排两版的先后顺序。逐次数据在 `final-paired/timings.csv`。
+
+| 版本 | 计时完成 | 中位数 | 范围 | 每轮功能断言 |
+| --- | --- | --- | --- | --- |
+| cf00260 | 24/24 | 66.40 ms | 61.04–79.07 ms | 0/3，进程退出码 1 |
+| 本轮最终版 | 24/24 | 19.81 ms | 14.99–27.29 ms | 3/3，进程退出码 0 |
+
+基线未通过的三项断言要求隐藏复合代理地址、切换目标后重画曲线、切换主题时保留已有快照组件。两版均取得全部计时样本。最终版同步处理耗时中位数降低约 70%，未设性能达标阈值。计时不含后续 390 ms 镜像动画，无法推算桌面帧率或实际网络延迟。
+
+### 本地证据与未覆盖项
+
+- 打开 `artifacts/gui-motion/index.html` 可看视频、五页浅色与深色、紧凑布局和弹窗。静态核对 15/15 个选择组合及 57 张不同像素密度的预览图链接，另校验共 72 张 PNG 的文件头与尺寸。完整回读 `showcase/NetScope.mp4` 共 490 帧，1440×900、30 fps、约 16.3 秒，视频使用受控动画时钟。核对结果见 `showcase-frames.log`、`showcase-check.log`。这些本地证据位于 Git 忽略目录。
+- 本轮没有操作 Windows 桌面、系统剪贴板或原生文件保存框，未测试多显示器跨屏、桌面合成帧率、真实公网、删除真实历史或浏览器实机回放。CSV/JSON 内容由存储与 CLI 离线用例覆盖，GUI 验证了导出菜单、可用状态及历史搜索范围。没有改动核心、平台、存储、CLI 或系统网络设置。
+
+## J. 后端、历史与界面数据衔接（2026-12-29）
+
+本轮基线为 `cf00260` 加第 I 节完成的 Qt 改动，独立副本在 `artifacts/backend-flow/baseline/`。设计、范围和取舍见 [后端优化设计](design/backend-flow.md)。由当前会话在本机分阶段自检。沿用原启动脚本、五页和八种动效，启动直接进入总览。保留本机／私网默认限制、显式代理隔离、证书校验和原 NDJSON 文件位置。
+
+### 构建与功能回归
+
+环境为 Windows x64、MSVC 14.44、CMake 4.4.1、Qt 6.8.3。所有测试使用项目内临时目录，联网部分只使用回环模拟服务。主要命令在仓库根目录执行。路径和临时环境变量只供当前测试进程使用。
+
+```powershell
+$qt = Join-Path (Get-Location).Path '.qt\6.8.3\msvc2022_64'
+$evidence = Join-Path (Get-Location).Path 'artifacts\backend-flow'
+$env:PATH = "$qt\bin;" + $env:PATH
+$env:TEMP = $env:TMP = Join-Path $evidence 'temp'
+$env:NETSCOPE_DATA_DIR = Join-Path $evidence 'data'
+New-Item -ItemType Directory -Force -Path $env:TEMP,$env:NETSCOPE_DATA_DIR | Out-Null
+cmake --build build/release --config Release --parallel 4
+ctest --test-dir build/release -C Release --output-on-failure --timeout 60
+cmake --build build/debug --config Debug --parallel 3
+ctest --test-dir build/debug -C Debug --output-on-failure --timeout 100
+cmake -S . -B build/backend-release-check -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt"
+cmake --build build/backend-release-check --config Release --parallel 4
+ctest --test-dir build/backend-release-check -C Release --output-on-failure --timeout 60
+cmake -S . -B build/backend-core-check -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" -DNETSCOPE_ENABLE_GUI=OFF
+cmake --build build/backend-core-check --config Release --parallel 4
+ctest --test-dir build/backend-core-check -C Release --output-on-failure --timeout 60
+```
+
+| 验证对象 | 构建 / CTest 退出码 | 测试组 | 业务用例 | Qt 离屏断言 | 日志前缀 |
+| --- | --- | --- | --- | --- | --- |
+| 改造前独立 Release | 0 / 0 | 7/7 | 43/43 | 38/38 | `base` |
+| 启动脚本使用的 Release | 0 / 0 | 7/7 | 65/65 | 53/53 | `export-replace-green` |
+| Debug 含 MSVC 静态分析 | 0 / 0 | 7/7 | 65/65 | 53/53 | `debug-final` |
+| 全新 Release | 0 / 0 | 7/7 | 65/65 | 53/53 | `release-clean` |
+| 全新 Release 关闭 GUI | 0 / 0 | 6/6 | 65/65 | 不适用 | `cli-clean` |
+
+全新目录的配置命令均退出 0。构建日志未发现编译警告。Debug 配置的工程文件含 `Level4`、`TreatWarningAsError=true` 和 `/analyze:quiet`。最终业务用例按核心、会话、统计夹具、存储、平台、CLI 划分为 16、7、1、12、22、7 项。原始日志位于 `artifacts/backend-flow/`，按上表前缀接 `-build.log`、`-ctest.log` 和 `-results.log` 查阅。
+
+### 先复现，再回归
+
+| 阶段 | 失败证据（CTest 退出 8） | 复验结果 |
+| --- | --- | --- |
+| 任务与探测 | `cancel-red` 复现取消漏记、少回调、等待线程未被唤醒、代理仅选 ICMP 无明确错误，以及预取消时错误分类不正确 | `cancel-green` 通过。重复提交和不同代理端口各自交付一次，预先取消的 21 项全部回调，实际探测数为零 |
+| 统计 | `stats-red` 复现时间相同的样本乱序和时间窗外不足 1 ms 的样本被计入 | `stats-green` 通过。对 200 条输入逐点核对稳定排序、p50/p95、时间和样本数 |
+| JSON 和历史 | `storage-red`、`cli-red` 复现格式化 JSON、Unicode、非法数值、空数组、截断末行、命令参数和路径覆盖问题 | `storage-green`、`history-green`、`cli-green` 通过。另用 2,419 条有效数据和损坏行复验分批顺序、超长单行、末行无换行和 300 条保留上限 |
+| 窗口 | `gui-data-red` 复现同步读取和失败状态缺失。首次 `gui-data-green` 仍有 1 项失败，缓存的行数早于本轮刷新返回。改为等本轮筛选数后，`gui-state-red` 还缺两项加载和失败的读屏说明 | `gui-state-green` 及后续全量回归通过。核对 462 条有效历史只展示 300 条，搜索不裁剪导出，关闭时 9 个相同任务各交付和落盘一次 |
+| 文件与日期 | `edge-red` 复现部分 UTC 日期无法往返。`export-replace-red` 复现覆盖报告会连带修改其他硬链接 | `edge-green`、`export-replace-green` 通过。确认已有文件、目录和临时文件的状态。只在专属临时目录确认清空，并复验后续追加 |
+
+GUI 以 `QT_QPA_PLATFORM=offscreen` 运行 `build/release/src/gui/Release/netscope_gui_tests.exe`。100%、125%、150%、175%、200% 每档 53/53，退出码均为 0。以 `--render` 保存 24 张模拟数据预览，检查总览、深色历史和紧凑历史页面。预览先等本机快照读取结束，再替换为演示组件，保存前核对组件未被再次替换。证据为 `integrated-scale-*.log`、`integrated-render.log` 和 `integrated-render/`。
+
+另外复跑 41 次测试组，全部通过，3 条命令退出码均为 0。核心、会话、存储各复跑 10 次，平台与 CLI 各 4 次，Qt 3 次。见 `stress-model.log`、`stress-loopback.log` 和 `stress-ui.log`。
+
+```powershell
+ctest --test-dir build/release -C Release -R 'core.unit|session.unit|storage.unit' --repeat until-fail:10 --output-on-failure --timeout 60
+ctest --test-dir build/release -C Release -R 'probes.offline|cli.offline_mock' --repeat until-fail:4 --output-on-failure --timeout 60
+ctest --test-dir build/release -C Release -R 'gui.offline' --repeat until-fail:3 --output-on-failure --timeout 60
+```
+
+### 同条件性能对照
+
+独立测试程序见 [tests/benchmark](../tests/benchmark/)。两版分别从各自源码构建相同的测试程序，在同一台机器上交替先后顺序，每轮启动新进程。每版 8/8 轮通过功能校验，退出码均为 0，环境故障和业务失败均为 0。未设性能阈值，达标率不适用。
+
+```powershell
+cmake -S tests/benchmark -B build/bench-base -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$qt" "-DNETSCOPE_SOURCE_ROOT=$evidence/baseline"
+cmake --build build/bench-base --target netscope_bench --config Release --parallel 4
+cmake -S tests/benchmark -B build/bench-current -G "Visual Studio 17 2022" -A x64 "-DCMAKE_PREFIX_PATH=$qt" "-DNETSCOPE_SOURCE_ROOT=$((Get-Location).Path)"
+cmake --build build/bench-current --target netscope_bench --config Release --parallel 4
+& ./tests/benchmark/compare.ps1 -Pairs 8
+```
+
+固定 6,000 条模拟记录，12 组，5,400 次成功，600 次失败。每轮分组统计计 30 次的平均耗时。趋势图每轮计 250 次平均耗时，每次输入 200 条，检查 198 个有效点和末点数值。其他项目每轮各计一次。单位为毫秒，表中为各轮中位数，括号内为最小值至最大值。降幅按未四舍五入的中位数计算。
+
+| 操作 | 改造前 | 改造后 | 中位数变化 |
+| --- | --- | --- | --- |
+| 历史页点击返回 | 106.34（103.69–109.60） | 3.66（2.48–6.62） | 降低 96.6% |
+| 历史页显示并重绘 300 行 | 117.03（114.85–120.67） | 74.11（67.04–80.58） | 降低 36.7% |
+| 读取历史 | 89.53（87.52–90.79） | 61.99（59.99–66.57） | 降低 30.8% |
+| 分组统计 | 2.076（2.022–2.219） | 0.595（0.572–0.611） | 降低 71.3% |
+| 生成趋势图数据 | 0.5670（0.5631–0.5818） | 0.0170（0.0160–0.0174） | 降低 97.0% |
+| 导出 JSON | 204.04（200.85–219.18） | 57.06（53.94–62.48） | 降低 72.0% |
+| 批量追加历史 | 111.85（108.19–116.21） | 50.37（48.30–52.28） | 降低 55.0% |
+| 构造主窗口 | 69.97（67.08–73.58） | 60.52（59.58–64.16） | 降低 13.5% |
+
+点击返回只含按钮的同步处理。列表就绪从同一次点击开始，包含一次事件循环、显示 300 行、确认 6,000 条总数和重绘表格视口。两版均以 1440×900、100% 缩放、减弱动效测量。窗口构造只计构造函数返回，异步的快照读取完成时间未计入。数据反映本地处理和离屏界面响应，无法据此推算公网速度或桌面帧率。
+
+### 本机证据及边界
+
+本地报告为 `artifacts/backend-flow/index.html`，逐轮原始数据为 `artifacts/backend-flow/pairs-20261229-085245-872/timings.csv`。同目录的 `fixture.txt` 可核对输入，`summary.txt` 可核对统计。预跑数据与正式 8 轮分开保存。源码基线、日志、输入文件和预览保存在 Git 忽略目录中。
+
+本轮没有操作真实桌面、剪贴板和原生保存对话框，未访问公网或使用真实代理凭据，未改动用户真实历史或系统网络设置。GUI 导出从文件选择后的入口验证。没有模拟进程被强制终止、掉电、磁盘耗尽或多个程序同时改写同一历史文件。系统 DNS 解析可能在调用方返回后继续，ICMP 在途单次调用也可能等待其超时。
+
+## K. Windows 桌面复测与最终构建（2026-12-29）
+
+### 窗口与交互
+
+在 Windows 11 上使用 ok-use 操作可见的 Release 窗口，独立数据目录只写入本机回环样本。首轮走查五个页面与八种动效，随后针对空状态提示裁切和辅助操作选中后内容未同步进行回归。
+
+- 「路径对比」的空状态在 6 种窗口尺寸、浅色和深色下均完整居中，共 12/12 通过。
+- 导航、主题、时间窗和 p50 / p95 的选中状态与内容保持一致。最终版本的 23/23 项窗口检查通过，覆盖辅助操作、连续切换、缩放打断、最大化、减弱动效及转场中收到新结果。实测折叠进行到约 198 ms 时新增一条本机结果，返回总览后仍能看到更新。
+
+### 切页停顿
+
+在同一台 2560 × 1600、165 Hz、150% 缩放的设备上，使用浅色主题、2265 × 1397 客户区与 10 条 HTTP 回环样本。用 ok-use 切换总览和路径对比，按 Windows Graphics Capture 的时间戳计算内容区域相邻两次可见变化之间的间隔。每次切换都检查目标页面。以下数值包括转场开始时的静止间隔，不能直接换算成应用帧率。
+
+| Release 桌面样本 | 切页成功 | 可见变化间隔中位数（范围） | P95 | ≤ 33.3 ms | > 50 ms |
+| --- | --- | --- | --- | --- | --- |
+| 优化前 | 32/32 | 18.2 ms（12.1–72.7） | 36.4 ms | 459/485（94.6%） | 10/485 |
+| 优化后，两轮合计 | 64/64 | 18.2 ms（12.1–30.3） | 24.2 ms | 930/930（100%） | 0/930 |
+
+原先出现 54.5 ms 停顿的路径是通过辅助操作进入「路径对比」，再点击返回总览。单次切页的最大间隔在优化前为 54.5–72.7 ms，中位数 63.6 ms（8 次）。优化后 16 次的最大间隔均约 24.2 ms。以上为该设备上的实测范围，其他屏幕、窗口尺寸或负载下可能不同。
+
+另用带临时计时标记的副本各检查 3 次。原先焦点边框先变化，随后两次绘制的折叠进度仍为零，下一次小幅移动又落在页边空白处。改为截取旧页前启动计时、按已用时间绘制折边并限制重绘范围后，首个可见折边出现时间的中位数从 74.1 ms 降到 16.5 ms。正式构建不含计时标记。离屏断言分别检查前进和返回方向在第一次定时回调前已有进度。
+
+### 离线验证与提交前复核
+
+| 验证 | 通过情况 | 退出码 |
+| --- | --- | --- |
+| 最终源代码 Release / Debug 构建与 CTest | 各 7/7 组，含每次 62 条 Qt 断言 | 均为 0 |
+| Qt 离屏缩放 100%、125%、150%、175%、200% | 每档 62/62，共 310/310 | 均为 0 |
+| 从 Git 暂存区导出源码，干净构建 Release，Qt 6.8.3 | 7/7 组，13.98 s | 配置、构建、测试均为 0 |
+| 同批源码，关闭 GUI，干净构建 Release | 6/6 组，5.85 s | 配置、构建、测试均为 0 |
+| README 回环示例，用独立目录执行 `probe`、`history` 和 `export` | 直连、HTTP 代理、SOCKS5 代理均成功。CSV 与 JSON 各 3 条，实际路径和成功状态一致 | 均为 0 |
+
+两种干净构建按 [README](../README.md) 的 CMake 选项在独立目录执行。桌面测试与离屏断言分开统计。README 中的路径对比截图由 `netscope_gui_tests.exe --render` 使用模拟数据生成。此轮未进行公网探测，未改动用户历史或系统网络配置。原始录帧、调试日志与测试导出文件只保留在本地。

@@ -1,0 +1,18 @@
+cmake_minimum_required(VERSION 3.20)
+project(NetScopeBenchmark LANGUAGES CXX)
+
+get_filename_component(DEFAULT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(NETSCOPE_SOURCE_ROOT "${DEFAULT_ROOT}" CACHE PATH "NetScope tree to benchmark")
+set(NETSCOPE_ENABLE_GUI ON CACHE BOOL "" FORCE)
+set(NETSCOPE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets)
+add_subdirectory("${NETSCOPE_SOURCE_ROOT}" netscope EXCLUDE_FROM_ALL)
+add_executable(netscope_bench main.cpp)
+target_link_libraries(netscope_bench PRIVATE netscope_widgets)
+if(MSVC)
+  target_compile_options(netscope_bench PRIVATE /W4 /WX /utf-8 /permissive- /Zc:__cplusplus)
+endif()

@@ -4,6 +4,8 @@
 #include <QWidget>
 #include <QString>
 #include <QStringList>
+#include <QVariantAnimation>
+#include <optional>
 #include <vector>
 
 namespace netscope::gui {
@@ -28,9 +30,12 @@ public:
 
 protected:
     void paintEvent(QPaintEvent*) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void leaveEvent(QEvent* event) override;
 
 private:
-    QString title_;
+    QVariantAnimation reveal_;
+    std::optional<QPointF> cursor_;
     QString range_label_;
     QStringList x_labels_;
     std::vector<ChartSeries> series_;

@@ -7,12 +7,21 @@ namespace netscope::core {
 TaskScheduler::TaskScheduler(std::size_t max_concurrency)
     : max_concurrency_(std::max<std::size_t>(1, max_concurrency)) {
     workers_.reserve(max_concurrency_);
-    for (std::size_t i = 0; i < max_concurrency_; ++i) {
-        workers_.emplace_back([this] { worker_loop(); });
+    try {
+        for (std::size_t i = 0; i < max_concurrency_; ++i) {
+            workers_.emplace_back([this] { worker_loop(); });
+        }
+    } catch (...) {
+        stop_and_join();
+        throw;
     }
 }
 
 TaskScheduler::~TaskScheduler() {
+    stop_and_join();
+}
+
+void TaskScheduler::stop_and_join() {
     {
         std::lock_guard<std::mutex> lock(mu_);
         stopping_ = true;
@@ -35,12 +44,16 @@ void TaskScheduler::submit(std::function<void(const CancellationToken&)> task) {
 
 void TaskScheduler::wait(const CancellationToken& token) {
     std::unique_lock<std::mutex> lock(mu_);
-    cv_.wait(lock, [&] {
-        if (token.is_cancelled()) return true;
-        return queue_.empty() && active_ == 0;
+    done_.wait(lock, token.stop_token(), [&] {
+        return stopping_ || (queue_.empty() && active_ == 0);
     });
-    if (token.is_cancelled()) worker_token_.cancel();
+    if (!stopping_ && !token.is_cancelled()) return;
+    stopping_ = true;
+    auto failure = failure_;
+    lock.unlock();
+    worker_token_.cancel();
     cv_.notify_all();
+    if (failure) std::rethrow_exception(failure);
 }
 
 std::size_t TaskScheduler::active_count() const {
@@ -53,21 +66,24 @@ void TaskScheduler::worker_loop() {
         std::function<void(const CancellationToken&)> task;
         {
             std::unique_lock<std::mutex> lock(mu_);
-            cv_.wait(lock, [&] { return stopping_ || worker_token_.is_cancelled() || !queue_.empty(); });
-            if ((stopping_ || worker_token_.is_cancelled()) && queue_.empty()) return;
+            cv_.wait(lock, [&] { return stopping_ || !queue_.empty(); });
             if (stopping_) return;
             task = std::move(queue_.front());
             queue_.pop_front();
             ++active_;
         }
-        if (!worker_token_.is_cancelled()) {
+        try {
             task(worker_token_);
+        } catch (...) {
+            std::lock_guard<std::mutex> lock(mu_);
+            if (!failure_) failure_ = std::current_exception();
+            stopping_ = true;
         }
         {
             std::lock_guard<std::mutex> lock(mu_);
             --active_;
+            if (stopping_ || (queue_.empty() && active_ == 0)) done_.notify_all();
         }
-        cv_.notify_all();
     }
 }
 

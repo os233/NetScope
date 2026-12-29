@@ -5,7 +5,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 
 namespace netscope::platform {
 namespace {
@@ -44,7 +43,7 @@ core::ProbeError winhttp_error(DWORD err, bool is_proxy) {
 
 struct HttpState {
     std::mutex mu;
-    std::condition_variable cv;
+    std::condition_variable_any cv;
     DWORD event = 0;
     DWORD error = ERROR_SUCCESS;
     bool closed = false;
@@ -122,15 +121,15 @@ core::Result<HttpOutcome> probe_winhttp(const std::string& url, int timeout_ms,
 
     auto wait_for = [&](DWORD wanted) -> core::Result<void> {
         std::unique_lock<std::mutex> lock(request.state.mu);
-        for (;;) {
-            if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "http", "cancelled");
-            if (request.state.event == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR)
-                return winhttp_error(request.state.error, false);
-            if (request.state.event == wanted) { request.state.event = 0; return {}; }
-            if (std::chrono::steady_clock::now() >= deadline)
-                return core::make_error(core::ErrorCode::Timeout, "http", "HTTP probe exceeded budget");
-            request.state.cv.wait_for(lock, std::chrono::milliseconds(10));
-        }
+        const bool ready = request.state.cv.wait_until(lock, token.stop_token(), deadline, [&] {
+            return request.state.event == wanted || request.state.event == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;
+        });
+        if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "http", "cancelled");
+        if (!ready) return core::make_error(core::ErrorCode::Timeout, "http", "HTTP probe exceeded budget");
+        if (request.state.event == WINHTTP_CALLBACK_STATUS_REQUEST_ERROR)
+            return winhttp_error(request.state.error, false);
+        request.state.event = 0;
+        return {};
     };
     if (!WinHttpSendRequest(request.handle, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
         WINHTTP_NO_REQUEST_DATA, 0, 0, context)) {

@@ -1,99 +1,70 @@
 #include "SnapshotCards.hpp"
 #include "Redaction.hpp"
-#include "Theme.hpp"
-#include <QFont>
-#include <QFontMetrics>
-#include <QFrame>
-#include <QHBoxLayout>
-#include <QLabel>
-#include <QResizeEvent>
-#include <QStringList>
+#include "Widgets.hpp"
+#include <QGridLayout>
+#include <QRegularExpression>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace netscope::gui {
 namespace {
 
-struct Row { QString key, value, accent; };
+struct Row { QString key, value; };
 
-QString mask_list(const std::vector<std::string>& items, const char* sep = " · ") {
-    if (items.empty()) return QStringLiteral("—");
+QString mask_list(const std::vector<std::string>& items) {
     QStringList out;
-    for (const auto& s : items) out += QString::fromStdString(core::mask_ip(s));
-    return out.join(QString::fromUtf8(sep));
+    for (const auto& address : items) out += QString::fromStdString(core::mask_ip(address));
+    return out.isEmpty() ? QStringLiteral("—") : out.join(QStringLiteral(" · "));
 }
 
-class ElidedLabel : public QLabel {
-public:
-    explicit ElidedLabel(QWidget* parent) : QLabel(parent) {}
-
-    void setFullText(const QString& text) {
-        full_ = text;
-        setToolTip(text);
-        elide();
+// WinINet may return a semicolon-separated list of scheme=host:port entries.
+// Strip the authority first: passing the whole string to an IP-only masker can
+// mistake a port delimiter for IPv6 and leave the IPv4 address visible.
+QString masked_servers(const core::SystemProxyInfo& proxy) {
+    const auto raw = QString::fromStdString(core::redact_credentials(proxy.server_redacted));
+    QStringList items;
+    for (auto endpoint : raw.split(QRegularExpression(QStringLiteral("[;\\s]+")), Qt::SkipEmptyParts)) {
+        const int eq = static_cast<int>(endpoint.indexOf('='));
+        if (eq >= 0) endpoint.remove(0, eq + 1);
+        if (!endpoint.contains("://")) endpoint.prepend("http://");
+        const QUrl url(endpoint);
+        if (!url.isValid() || url.host().isEmpty()) {
+            items << QStringLiteral("已隐藏");
+            continue;
+        }
+        const QString masked = QString::fromStdString(core::mask_ip(url.host().toStdString()));
+        items << (url.port() > 0 ? QStringLiteral("%1  ·  端口 %2").arg(masked).arg(url.port()) : masked);
     }
-
-protected:
-    void resizeEvent(QResizeEvent* event) override {
-        QLabel::resizeEvent(event);
-        elide();
-    }
-
-private:
-    void elide() {
-        const QFontMetrics fm(font());
-        setText(fm.elidedText(full_, Qt::ElideRight, qMax(10, contentsRect().width())));
-    }
-
-    QString full_;
-};
-
-QLabel* elided_label(const QString& text, const QString& role, bool dark, QWidget* parent) {
-    auto* lb = new ElidedLabel(parent);
-    lb->setProperty("role", role);
-    lb->setFullText(text);
-    lb->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    Q_UNUSED(dark);
-    return lb;
+    return items.isEmpty() ? QStringLiteral("—") : items.join(QStringLiteral("  /  "));
 }
 
-QWidget* make_card(const QString& title, const QString& badge, const QString& badge_role,
-                   const std::vector<Row>& rows, bool dark, bool compact, QWidget* parent) {
-    const auto& t = tokens(dark);
-    auto* card = new QFrame(parent);
-    card->setObjectName("subtleBox");
-    auto* lay = new QVBoxLayout(card);
-    lay->setContentsMargins(compact ? 8 : 12, compact ? 7 : 11, compact ? 8 : 12, compact ? 7 : 11);
-    lay->setSpacing(compact ? 3 : 6);
-
-    auto* head = new QHBoxLayout();
-    auto* bar = new QFrame(card);
-    bar->setFixedSize(3, compact ? 12 : 18);
-    bar->setStyleSheet(QStringLiteral("background:%1;border-radius:2px;").arg(color_hex(t.accent)));
-    head->addWidget(bar);
-    auto* title_lb = new QLabel(title, card);
-    title_lb->setProperty("role", compact ? "cardTitle" : "statusHead");
-    head->addWidget(title_lb);
-    if (!badge.isEmpty()) {
-        auto* pill = new QLabel(badge, card);
-        pill->setProperty("role", badge_role);
-        head->addWidget(pill, 0, Qt::AlignRight);
+QWidget* make_card(QWidget* parent, Glyph glyph, const QString& title, const QString& state,
+                   const char* role, const std::vector<Row>& rows, const QString& hint) {
+    auto* box = new DeckCard(parent);
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(20, 17, 20, 17);
+    layout->setSpacing(10);
+    auto* top = new QHBoxLayout;
+    top->setSpacing(10);
+    top->addWidget(badge(box, glyph, 36));
+    top->addWidget(label(title, "cardTitle", box));
+    top->addStretch();
+    top->addWidget(label(state, role, box), 0, Qt::AlignVCenter);
+    layout->addLayout(top);
+    auto* line = card_frame(box, "divider");
+    line->setFixedHeight(1);
+    layout->addWidget(line);
+    for (const auto& row : rows) {
+        auto* item = new QHBoxLayout;
+        auto* key = label(row.key, "muted", box);
+        key->setFixedWidth(92);
+        item->addWidget(key);
+        item->addWidget(elided(row.value.isEmpty() ? QStringLiteral("—") : row.value, "body", box), 1);
+        layout->addLayout(item, 1);
     }
-    head->addStretch(1);
-    lay->addLayout(head);
-
-    for (const auto& r : rows) {
-        auto* row = new QHBoxLayout();
-        row->setSpacing(8);
-        auto* k = new QLabel(r.key, card);
-        k->setProperty("role", "kpiLabel");
-        k->setFixedWidth(compact ? 68 : 124);
-        auto* v = elided_label(r.value, r.accent.isEmpty() ? "cap" : r.accent, dark, card);
-        row->addWidget(k);
-        row->addWidget(v, 1);
-        lay->addLayout(row);
-    }
-    return card;
+    layout->addWidget(paragraph(hint, "muted", box));
+    return box;
 }
 
 std::pair<QString, QString> adapter_summary(const core::SystemSnapshot& snap) {
@@ -139,7 +110,7 @@ std::pair<QString, QString> route_summary(const core::SystemSnapshot& snap) {
 std::pair<QString, QString> proxy_summary(const core::SystemSnapshot& snap) {
     const auto& p = snap.proxy;
     QString title = p.enabled ? QStringLiteral("系统代理已启用（只读）") : QStringLiteral("系统代理未启用");
-    QString server = QString::fromStdString(core::mask_ip(core::redact_credentials(p.server_redacted)));
+    QString server = masked_servers(p);
     QString sub = QStringLiteral("服务器: %1 · 绕过 %2 · 不修改配置")
         .arg(server.isEmpty() ? QStringLiteral("—") : server,
              p.bypass.empty() ? QStringLiteral("0 条") : QStringLiteral("已配置"));
@@ -148,98 +119,90 @@ std::pair<QString, QString> proxy_summary(const core::SystemSnapshot& snap) {
 
 } // namespace
 
-QWidget* build_snapshot_compact(const core::SystemSnapshot& snap, bool dark, QWidget* parent) {
+QWidget* build_snapshot_compact(const core::SystemSnapshot& snap, bool /*dark*/, QWidget* parent) {
     auto* box = new QWidget(parent);
     auto* lay = new QVBoxLayout(box);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(7);
-    const auto defs = std::vector<std::pair<QString, std::pair<QString, QString>>>{
-        {"网卡", adapter_summary(snap)},
-        {"DNS", dns_summary(snap)},
-        {"默认路由", route_summary(snap)},
-        {"系统代理", proxy_summary(snap)}
+    lay->setContentsMargins(0, 0, 3, 0);
+    lay->setSpacing(2);
+    auto add = [&](Glyph glyph, const QString& key, const std::pair<QString, QString>& info) {
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(1, 5, 1, 5);
+        row->setSpacing(8);
+        row->addWidget(badge(box, glyph, 17, Ink::Subtle));
+        auto* name = label(key, "muted", box);
+        name->setFixedWidth(58);
+        row->addWidget(name);
+        auto* value = elided(info.first, "body", box);
+        value->setToolTip((info.first + "\n" + info.second).toHtmlEscaped());
+        row->addWidget(value, 1);
+        lay->addLayout(row, 1);
     };
-    for (const auto& [title, info] : defs) {
-        auto* card = new QFrame(box);
-        card->setObjectName("subtleBox");
-        auto* h = new QHBoxLayout(card);
-        h->setContentsMargins(9, 7, 9, 7);
-        auto* bar = new QFrame(card);
-        bar->setFixedSize(3, 30);
-        bar->setStyleSheet(QStringLiteral("background:%1;border-radius:2px;").arg(color_hex(tokens(dark).accent)));
-        h->addWidget(bar);
-        auto* txt = new QVBoxLayout();
-        txt->setSpacing(2);
-        txt->addWidget(elided_label(title + QStringLiteral(" · ") + info.first, "cardTitle", dark, card));
-        txt->addWidget(elided_label(info.second, "cap", dark, card));
-        h->addLayout(txt, 1);
-        lay->addWidget(card);
-    }
-    lay->addStretch(1);
+    add(Glyph::Network, "网卡", adapter_summary(snap));
+    add(Glyph::Globe, "DNS", dns_summary(snap));
+    add(Glyph::Route, "默认路由", route_summary(snap));
+    add(Glyph::Server, "系统代理", proxy_summary(snap));
     return box;
 }
 
-QWidget* build_snapshot_detail(const core::SystemSnapshot& snap, bool dark, QWidget* parent) {
+QWidget* build_snapshot_detail(const core::SystemSnapshot& snap, bool /*dark*/, QWidget* parent) {
     auto* box = new QWidget(parent);
     auto* grid = new QGridLayout(box);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(14);
-    grid->setVerticalSpacing(14);
-
+    grid->setVerticalSpacing(10);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    const auto connected = std::find_if(snap.adapters.begin(), snap.adapters.end(),
+                                        [](const auto& adapter) { return adapter.up; });
+    const bool up = connected != snap.adapters.end();
     std::vector<Row> nic_rows;
-    if (snap.adapters.empty()) {
-        nic_rows.push_back({"接口", "—", ""});
-    } else {
-        const auto& a = snap.adapters.front();
+    if (!snap.adapters.empty()) {
+        const auto& a = up ? *connected : snap.adapters.front();
         nic_rows = {
-            {"接口名称", QString::fromStdString(a.name), ""},
-            {"链路状态", a.up ? QStringLiteral("已连接") : QStringLiteral("未连接"), a.up ? "pillOk" : ""},
-            {"IPv4 地址", mask_list(a.ipv4), ""},
-            {"IPv6 地址", mask_list(a.ipv6), ""},
-            {"MAC 地址", QString::fromStdString(a.mac_masked), ""},
-            {"其他网卡", QString::number(static_cast<int>(snap.adapters.size()) - 1) + QStringLiteral(" 个"), ""}
+            {"接口名称", QString::fromStdString(a.name)},
+            {"IPv4 地址", mask_list(a.ipv4)},
+            {"IPv6 地址", mask_list(a.ipv6)},
+            {"MAC 地址", QString::fromStdString(a.mac_masked)}
         };
+    } else {
+        nic_rows.push_back({"接口名称", "未读取到网卡"});
     }
-    QStringList dns_primary, dns_secondary;
+    grid->addWidget(make_card(box, Glyph::Network, "网卡", up ? "已连接" : "未连接",
+        up ? "pillOk" : "pillNeutral", nic_rows,
+        QStringLiteral("共 %1 个网络接口，优先展示已连接的接口。").arg(snap.adapters.size())), 0, 0);
+
+    QStringList servers, suffixes;
+    std::size_t total = 0;
     for (const auto& d : snap.dns) {
-        for (std::size_t i = 0; i < d.servers.size(); ++i) {
-            (i == 0 ? dns_primary : dns_secondary) << QString::fromStdString(core::mask_ip(d.servers[i]));
-        }
+        total += d.servers.size();
+        for (const auto& server : d.servers) servers << QString::fromStdString(core::mask_ip(server));
+        if (!d.suffix.empty()) suffixes << QString::fromStdString(d.suffix);
     }
-    std::vector<Row> dns_rows = {
-        {"主 DNS", dns_primary.isEmpty() ? QStringLiteral("—") : dns_primary.first(), ""},
-        {"备用 DNS", dns_secondary.isEmpty() ? QStringLiteral("—") : dns_secondary.first(), ""},
-        {"其他服务器", QString::number(std::max(0, static_cast<int>(dns_primary.size() + dns_secondary.size()) - 2)) + QStringLiteral(" 个"), ""},
-        {"连接后缀", snap.dns.empty() || snap.dns.front().suffix.empty() ? QStringLiteral("—") : QString::fromStdString(snap.dns.front().suffix), ""},
-        {"隐私", "不记录 DNS 查询内容与解析历史", ""}
-    };
-    std::vector<Row> route_rows;
-    if (snap.routes.empty()) route_rows.push_back({"默认路由", "未读取到", ""});
+    suffixes.removeDuplicates();
+    grid->addWidget(make_card(box, Glyph::Globe, "DNS", "已脱敏", "pillInfo",
+        {{"服务器 1", servers.value(0)}, {"服务器 2", servers.value(1)},
+         {"其他条目", QString::number(total > 2 ? total - 2 : 0)}, {"连接后缀", suffixes.join(" · ")}},
+        QStringLiteral("仅展示系统配置，不记录 DNS 查询内容。")), 0, 1);
+
+    std::vector<Row> routes;
+    if (snap.routes.empty()) routes.push_back({"默认路由", "未读取到路由"});
     else {
-        const auto& r = snap.routes.front();
-        route_rows = {
-            {"目的", QString::fromStdString(r.destination), ""},
-            {"网关", QString::fromStdString(core::mask_ip(r.gateway)), ""},
-            {"绑定接口", QString::fromStdString(r.interface_name), ""},
-            {"跃点数", QString::number(r.metric), ""},
-            {"边界", "直连不能绕过系统级 TUN/路由", "pillWarn"}
-        };
+        const auto& route = snap.routes.front();
+        routes = {{"目的网络", QString::fromStdString(route.destination)},
+                  {"网关", QString::fromStdString(core::mask_ip(route.gateway))},
+                  {"绑定接口", QString::fromStdString(route.interface_name)},
+                  {"跃点数", QString::number(route.metric)}};
     }
-    std::vector<Row> proxy_rows = {
-        {"启用状态", snap.proxy.enabled ? QStringLiteral("已启用（只读快照）") : QStringLiteral("未启用"),
-         snap.proxy.enabled ? "pillWarn" : ""},
-        {"服务器", QString::fromStdString(core::mask_ip(core::redact_credentials(snap.proxy.server_redacted))), ""},
-        {"绕过列表", snap.proxy.bypass.empty() ? QStringLiteral("0 条") : QStringLiteral("已配置（脱敏）"), ""},
-        {"配置来源", QString::fromStdString(snap.proxy.source), ""},
-        {"边界", "显式代理失败绝不静默回退；不修改配置", "pillInfo"}
-    };
-    grid->addWidget(make_card("网卡", snap.adapters.empty() ? "无" : (snap.adapters.front().up ? "已连接" : "未连接"),
-                              snap.adapters.empty() ? "pillWarn" : (snap.adapters.front().up ? "pillOk" : "pillWarn"),
-                              nic_rows, dark, false, box), 0, 0);
-    grid->addWidget(make_card("DNS", "已脱敏", "pillInfo", dns_rows, dark, false, box), 0, 1);
-    grid->addWidget(make_card("默认路由", "双栈/单栈", "pillInfo", route_rows, dark, false, box), 1, 0);
-    grid->addWidget(make_card("系统代理", snap.proxy.enabled ? "已启用" : "未启用",
-                              snap.proxy.enabled ? "pillWarn" : "pillOk", proxy_rows, dark, false, box), 1, 1);
+    grid->addWidget(make_card(box, Glyph::Route, "默认路由",
+        QStringLiteral("%1 条").arg(snap.routes.size()), "pillNeutral", routes,
+        QStringLiteral("展示首条默认路由。直连仍可能由系统 TUN 接管。")), 1, 0);
+
+    const auto& proxy = snap.proxy;
+    grid->addWidget(make_card(box, Glyph::Server, "系统代理", proxy.enabled ? "已启用" : "未启用",
+        proxy.enabled ? "pillWarn" : "pillNeutral",
+        {{"服务器", masked_servers(proxy)}, {"绕过列表", proxy.bypass.empty() ? "未配置" : "已配置（隐藏内容）"},
+         {"配置来源", QString::fromStdString(proxy.source)}, {"访问权限", "只读"}},
+        QStringLiteral("显式代理需要单独选择，失败时不自动切换到直连。")), 1, 1);
     return box;
 }
 

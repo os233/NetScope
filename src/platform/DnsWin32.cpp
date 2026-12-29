@@ -13,10 +13,10 @@ namespace {
 
 struct DnsState {
     std::mutex mu;
-    std::condition_variable cv;
+    std::condition_variable_any cv;
     bool done = false;
     int code = 0;
-    std::string first_ip;
+    DnsOutcome answer;
 };
 
 bool is_ip_literal(const std::string& host, std::string& normalized) {
@@ -54,6 +54,7 @@ bool resolved_addresses_are_private(const std::string& host) {
 
 core::Result<DnsOutcome> probe_dns(const std::string& host, int timeout_ms,
                                    const core::CancellationToken& token) {
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "dns", "cancelled");
     WinsockInit wsa;
     const auto start = std::chrono::steady_clock::now();
     auto elapsed = [&] {
@@ -63,14 +64,12 @@ core::Result<DnsOutcome> probe_dns(const std::string& host, int timeout_ms,
 
     std::string literal;
     if (is_ip_literal(host, literal)) {
-        if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "dns", "cancelled");
-        return DnsOutcome{literal, elapsed()};
+        return DnsOutcome{literal, elapsed(), literal.find(':') == std::string::npos ? literal : ""};
     }
 
     // RFC 2606 reserved domains fail at DNS with zero network calls; this is the
     // network-free DNS failure simulation used by offline tests.
     if (is_rfc2606_reserved_name(host)) {
-        if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "dns", "cancelled");
         return core::make_error(core::ErrorCode::DnsFailure, "dns",
             "RFC 2606 reserved name is not resolvable (offline DNS failure simulation)");
     }
@@ -85,46 +84,48 @@ core::Result<DnsOutcome> probe_dns(const std::string& host, int timeout_ms,
         hints.ai_socktype = SOCK_STREAM;
         addrinfo* result = nullptr;
         int code = getaddrinfo(host.c_str(), nullptr, &hints, &result);
-        std::string ip;
-        if (code == 0 && result != nullptr) {
+        DnsOutcome answer;
+        for (const auto* it = result; code == 0 && it && answer.first_ipv4.empty(); it = it->ai_next) {
             char buf[INET6_ADDRSTRLEN + 1]{};
-            if (result->ai_family == AF_INET) {
-                const auto* in = reinterpret_cast<const SOCKADDR_IN*>(result->ai_addr);
-                InetNtopA(AF_INET, &in->sin_addr, buf, sizeof(buf));
-            } else if (result->ai_family == AF_INET6) {
-                const auto* in6 = reinterpret_cast<const SOCKADDR_IN6*>(result->ai_addr);
+            if (it->ai_family == AF_INET) {
+                const auto* in = reinterpret_cast<const SOCKADDR_IN*>(it->ai_addr);
+                if (InetNtopA(AF_INET, &in->sin_addr, buf, sizeof(buf))) answer.first_ipv4 = buf;
+            } else if (it->ai_family == AF_INET6 && answer.first_ip.empty()) {
+                const auto* in6 = reinterpret_cast<const SOCKADDR_IN6*>(it->ai_addr);
                 InetNtopA(AF_INET6, &in6->sin6_addr, buf, sizeof(buf));
             }
-            ip = buf;
+            if (answer.first_ip.empty()) answer.first_ip = buf;
         }
         if (result != nullptr) freeaddrinfo(result);
         {
             std::lock_guard<std::mutex> lock(state->mu);
             state->code = code;
-            state->first_ip = std::move(ip);
+            state->answer = std::move(answer);
             state->done = true;
         }
         state->cv.notify_one();
     }).detach();
 
     std::unique_lock<std::mutex> lock(state->mu);
-    while (!state->done) {
+    const auto deadline = start + std::chrono::milliseconds(timeout_ms);
+    if (!state->cv.wait_until(lock, token.stop_token(), deadline, [&] { return state->done; })) {
         if (token.is_cancelled()) {
             return core::make_error(core::ErrorCode::Cancelled, "dns", "cancelled");
         }
-        if (elapsed() >= timeout_ms) {
-            return core::make_error(core::ErrorCode::Timeout, "dns", "DNS resolution timed out", WSAETIMEDOUT);
-        }
-        state->cv.wait_for(lock, std::chrono::milliseconds(20));
+        return core::make_error(core::ErrorCode::Timeout, "dns", "DNS resolution timed out", WSAETIMEDOUT);
     }
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "dns", "cancelled");
     if (state->code != 0) {
+        // gai_strerrorA may return local-code-page bytes. Keep the data bridge
+        // UTF-8 even on systems that use a different ANSI code page.
         return core::make_error(core::ErrorCode::DnsFailure, "dns",
-            "getaddrinfo failed: " + std::string(gai_strerrorA(state->code)), state->code);
+            "DNS 解析失败（Winsock " + std::to_string(state->code) + "）", state->code);
     }
-    if (state->first_ip.empty()) {
+    if (state->answer.first_ip.empty()) {
         return core::make_error(core::ErrorCode::DnsFailure, "dns", "DNS returned no usable address");
     }
-    return DnsOutcome{state->first_ip, elapsed()};
+    state->answer.duration_ms = elapsed();
+    return std::move(state->answer);
 }
 
 } // namespace netscope::platform

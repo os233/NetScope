@@ -5,37 +5,18 @@
 #include <chrono>
 
 namespace netscope::platform {
-namespace {
-
-bool resolve_ipv4(const std::string& host, in_addr& out) {
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = 0; // address resolution only; ICMP uses IcmpSendEcho
-    addrinfo* result = nullptr;
-    if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) return false;
-    out = reinterpret_cast<const SOCKADDR_IN*>(result->ai_addr)->sin_addr;
-    freeaddrinfo(result);
-    return true;
-}
-
-bool sleep_slice(const core::CancellationToken& token, int ms) {
-    int remaining = ms;
-    while (remaining > 0) {
-        int slice = std::min(remaining, 25);
-        if (!token.wait_for(std::chrono::milliseconds(slice))) return false;
-        remaining -= slice;
-    }
-    return true;
-}
-
-} // namespace
 
 core::Result<IcmpOutcome> probe_icmp(const std::string& host, int samples, int interval_ms,
                                     int timeout_ms, const core::CancellationToken& token) {
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "icmp", "cancelled");
     WinsockInit wsa;
     in_addr dest{};
-    if (!resolve_ipv4(host, dest)) {
-        return core::make_error(core::ErrorCode::DnsFailure, "icmp", "cannot resolve IPv4 target for ICMP");
+    if (InetPtonA(AF_INET, host.c_str(), &dest) != 1) {
+        auto dns = probe_dns(host, timeout_ms, token);
+        if (!dns.ok()) return dns.error();
+        if (InetPtonA(AF_INET, dns->first_ipv4.c_str(), &dest) != 1) {
+            return core::make_error(core::ErrorCode::Unsupported, "icmp", "ICMP requires an IPv4 target");
+        }
     }
 
     std::unique_ptr<void, decltype(&IcmpCloseHandle)> icmp(IcmpCreateFile(), &IcmpCloseHandle);
@@ -57,12 +38,12 @@ core::Result<IcmpOutcome> probe_icmp(const std::string& host, int samples, int i
 
     for (int i = 0; i < samples; ++i) {
         if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "icmp", "cancelled");
-        if (i > 0 && interval_ms > 0 && !sleep_slice(token, interval_ms)) {
+        if (i > 0 && interval_ms > 0 && !token.wait_for(std::chrono::milliseconds(interval_ms))) {
             return core::make_error(core::ErrorCode::Cancelled, "icmp", "cancelled");
         }
         if (elapsed_ms() > total_budget_ms) break;
         ++out.sent;
-        char reply_buf[sizeof(ICMP_ECHO_REPLY) + 64]{};
+        alignas(ICMP_ECHO_REPLY) char reply_buf[sizeof(ICMP_ECHO_REPLY) + 64]{};
         DWORD count = IcmpSendEcho(icmp.get(), dest.S_un.S_addr,
             const_cast<LPVOID>(static_cast<const void*>(payload)), payload_len,
             nullptr, reply_buf, sizeof(reply_buf), static_cast<DWORD>(per_sample_timeout));
@@ -77,6 +58,7 @@ core::Result<IcmpOutcome> probe_icmp(const std::string& host, int samples, int i
             out.last_status_code = static_cast<int>(GetLastError());
         }
     }
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "icmp", "cancelled");
     out.duration_ms = elapsed_ms();
     return out;
 }

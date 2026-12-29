@@ -1,16 +1,16 @@
 #pragma once
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 
 namespace netscope::core {
 
 struct CancelState {
-    std::atomic<bool> cancelled{false};
+    std::stop_source source;
     std::mutex mu;
-    std::condition_variable cv;
+    std::condition_variable_any cv;
 };
 
 class CancellationToken {
@@ -20,6 +20,7 @@ public:
 
     void cancel();
     bool is_cancelled() const noexcept;
+    std::stop_token stop_token() const noexcept;
     // Returns false if cancelled before the deadline.
     bool wait_for(std::chrono::milliseconds timeout) const;
 

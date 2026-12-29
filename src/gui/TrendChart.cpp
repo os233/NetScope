@@ -1,59 +1,89 @@
 #include "TrendChart.hpp"
+#include "Visuals.hpp"
+#include <QMouseEvent>
 #include <QPainter>
-#include <QPen>
-#include <QFont>
-#include <QFontMetrics>
+#include <QPainterPath>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 
 namespace netscope::gui {
 namespace {
 
-double nice_max(double v) {
-    if (v <= 0) return 100.0;
-    const double exp = std::pow(10.0, std::floor(std::log10(v)));
-    const double frac = v / exp;
-    const double step = (frac <= 1.0) ? 1.0 : (frac <= 2.0) ? 2.0 : (frac <= 5.0) ? 5.0 : 10.0;
-    return step * exp;
-}
-
-QColor path_color(const ThemeTokens& t, core::ProbePathKind path) {
-    switch (path) {
-        case core::ProbePathKind::Direct: return t.accent;
-        case core::ProbePathKind::HttpProxy: return t.pathHttp;
-        case core::ProbePathKind::Socks5Proxy: return t.pathSocks;
-    }
-    return t.text2;
-}
-
-Qt::PenStyle path_style(core::ProbePathKind path) {
-    switch (path) {
-        case core::ProbePathKind::Direct: return Qt::SolidLine;
-        case core::ProbePathKind::HttpProxy: return Qt::SolidLine;
-        case core::ProbePathKind::Socks5Proxy: return Qt::DashLine;
-    }
-    return Qt::SolidLine;
+double tick_ceiling(double value) {
+    const double power = std::pow(10., std::floor(std::log10(qMax(value, .1))));
+    const double fraction = value / power;
+    for (double step : {1., 1.5, 2., 2.5, 3., 4., 5., 6., 8., 10.})
+        if (step >= fraction) return step * power;
+    return power * 10;
 }
 
 QString path_label(core::ProbePathKind path) {
     switch (path) {
-        case core::ProbePathKind::Direct: return QStringLiteral("直连");
-        case core::ProbePathKind::HttpProxy: return QStringLiteral("HTTP 代理");
-        case core::ProbePathKind::Socks5Proxy: return QStringLiteral("SOCKS5 代理");
+    case core::ProbePathKind::Direct: return QStringLiteral("直连");
+    case core::ProbePathKind::HttpProxy: return QStringLiteral("HTTP 代理");
+    case core::ProbePathKind::Socks5Proxy: return QStringLiteral("SOCKS5 代理");
     }
-    return QStringLiteral("未知");
+    return {};
+}
+
+QString series_name(const ChartSeries& series) {
+    return series.label.empty() ? path_label(series.path) : QString::fromStdString(series.label);
+}
+
+struct Trace {
+    QColor color;
+    QString name;
+    Qt::PenStyle style;
+};
+
+QColor series_color(const ThemeTokens& t, core::ProbePathKind path, int duplicate) {
+    QColor color = path == core::ProbePathKind::Direct ? t.accent :
+                   path == core::ProbePathKind::HttpProxy ? t.pathHttp : t.pathSocks;
+    if (duplicate > 0) {
+        const int hue = (color.hsvHue() + 322 * duplicate) % 360;
+        color.setHsv(hue, color.hsvSaturation(), color.value());
+    }
+    return color;
+}
+
+void draw_empty(QPainter& p, const QRectF& bounds, const ThemeTokens& t, TrendChart::State state,
+                const QString& message, bool compact) {
+    const QPointF c = bounds.center();
+    const QColor accent = state == TrendChart::State::Error ? t.err : t.accent;
+    const bool waiting = state == TrendChart::State::Loading;
+    const int size = compact ? 34 : 42;
+    const double top = c.y() - size * .5 - 14;
+    // Decorative pulse is contained in a badge so it cannot be mistaken for samples.
+    p.setPen(Qt::NoPen);
+    p.setBrush(t.surface);
+    p.drawRoundedRect(QRectF(c.x() - 183, top - 6, 366, size + 43), 16, 16);
+    p.setBrush(translucent(accent, 23));
+    p.drawRoundedRect(QRectF(c.x() - size / 2, top, size, size), size * .34, size * .34);
+    draw_symbol(p, QRectF(c.x() - 11, top + size / 2 - 11, 22, 22),
+                waiting ? Glyph::Timer : state == TrendChart::State::Error ? Glyph::Alert : Glyph::Activity, accent);
+    QFont f = p.font();
+    f.setPixelSize(compact ? 12 : 13);
+    p.setFont(f);
+    p.setPen(t.text2);
+    p.drawText(QRectF(bounds.left(), top + size + 7, bounds.width(), 23), Qt::AlignCenter, message);
 }
 
 } // namespace
 
 TrendChart::TrendChart(QWidget* parent) : QWidget(parent) {
-    setMinimumHeight(compact_ ? 150 : 190);
-    setAutoFillBackground(true);
+    setMouseTracking(true);
+    setMinimumHeight(174);
+    reveal_.setDuration(245);
+    reveal_.setEasingCurve(QEasingCurve::OutCubic);
+    reveal_.setStartValue(0.);
+    reveal_.setEndValue(1.);
+    connect(&reveal_, &QVariantAnimation::valueChanged, this, [this] { update(); });
 }
 
 void TrendChart::set_theme(bool dark) {
     dark_ = dark;
-    setPalette(netscope::gui::palette(dark));
     update();
 }
 
@@ -64,168 +94,205 @@ void TrendChart::set_chart(const QString& title,
                            bool show_p95,
                            State state,
                            const QString& message) {
-    title_ = title;
+    if (series.empty()) reveal_.stop();
+    else if ((series_.empty() || show_p95 != show_p95_) && isVisible() && motion_enabled(this)) {
+        reveal_.stop();
+        reveal_.start();
+    }
     range_label_ = range_label;
     x_labels_ = x_labels;
     series_ = std::move(series);
     show_p95_ = show_p95;
     state_ = state;
     message_ = message;
+    QStringList summary{title, range_label_};
+    for (const auto& series_item : series_) summary << series_name(series_item);
+    if (!message_.isEmpty()) summary << message_;
+    setAccessibleDescription(summary.join(QStringLiteral("，")));
+    setToolTip(series_.size() > 3 ? summary.join('\n').toHtmlEscaped() : QString());
     update();
+}
+
+void TrendChart::mouseMoveEvent(QMouseEvent* event) {
+    cursor_ = event->position();
+    update();
+}
+
+void TrendChart::leaveEvent(QEvent* event) {
+    cursor_.reset();
+    update();
+    QWidget::leaveEvent(event);
 }
 
 void TrendChart::paintEvent(QPaintEvent*) {
     QPainter p(this);
     const auto& t = tokens(dark_);
     p.fillRect(rect(), t.surface);
-
-    const int left = compact_ ? 38 : 52;
-    const int right = 14;
-    const int top = compact_ ? 46 : 56;
-    const int bottom = compact_ ? 22 : 26;
-    const QRect plot(left, top, qMax(10, width() - left - right), qMax(10, height() - top - bottom));
-
-    QFont title_font = font();
-    title_font.setPointSize(compact_ ? 9 : 10);
-    title_font.setBold(true);
-    p.setFont(title_font);
-    p.setPen(t.text);
-    p.drawText(QRect(10, 2, width() - 20, 18), Qt::AlignLeft | Qt::AlignVCenter, title_);
-
     QFont small = font();
-    small.setPointSize(7);
+    small.setPixelSize(11);
     p.setFont(small);
-    p.setPen(t.muted);
-    p.drawText(QRect(10, compact_ ? 18 : 20, width() - 20, 13), Qt::AlignLeft | Qt::AlignVCenter,
-               QStringLiteral("纵轴 ms · 仅成功样本 · 失败不混入延迟"));
-    p.drawText(QRect(10, 2, width() - 20, 18), Qt::AlignRight | Qt::AlignVCenter, range_label_);
-
-    // Legend: one entry per distinct desensitized actual path in this series set.
-    struct LegendEntry { core::ProbePathKind kind; QString text; };
-    std::vector<LegendEntry> legend;
-    if (series_.empty()) {
-        for (auto kind : {core::ProbePathKind::Direct, core::ProbePathKind::HttpProxy,
-                          core::ProbePathKind::Socks5Proxy}) {
-            legend.push_back({kind, path_label(kind) + (show_p95_ ? QStringLiteral(" p95") : QStringLiteral(" p50"))});
-        }
-    } else {
-        QStringList seen;
-        for (const auto& s : series_) {
-            const QString txt = (s.label.empty() ? path_label(s.path) : QString::fromStdString(s.label))
-                + (show_p95_ ? QStringLiteral(" p95") : QStringLiteral(" p50"));
-            if (seen.contains(txt)) continue;
-            seen.append(txt);
-            legend.push_back({s.path, txt});
-        }
-    }
-    const int col_w = compact_ ? 104 : 128;
-    const int max_cols = qMax(1, (width() - left - right) / col_w);
-    int lx = left;
-    const int legend_y = compact_ ? 31 : 36;
-    QFontMetrics fm(small);
-    for (std::size_t i = 0; i < legend.size() && static_cast<int>(i) < max_cols; ++i) {
-        const auto& entry = legend[i];
-        const QColor col = path_color(t, entry.kind);
-        p.setPen(QPen(col, 2.2, path_style(entry.kind)));
-        p.drawLine(lx, legend_y + 5, lx + 16, legend_y + 5);
-        p.setPen(t.text2);
-        const QString txt = fm.elidedText(entry.text, Qt::ElideRight, col_w - 22);
-        p.drawText(lx + 20, legend_y, col_w - 22, 12, Qt::AlignLeft | Qt::AlignVCenter, txt);
-        lx += col_w;
-    }
-    QStringList tips{title_, range_label_};
-    for (const auto& e : legend) tips << e.text;
-    setToolTip(tips.join(QStringLiteral("\n")));
-
-    // Y axis nice ticks (5 intervals).
-    double max_val = 10.0;
-    for (const auto& s : series_) {
-        for (const auto& pt : s.points) {
-            max_val = qMax(max_val, show_p95_ ? pt.p95_ms : pt.p50_ms);
-        }
-    }
-    max_val = nice_max(max_val * 1.15);
-    const int steps = 4;
-    for (int i = 0; i <= steps; ++i) {
-        const double val = max_val * static_cast<double>(i) / static_cast<double>(steps);
-        const int y = plot.bottom() - plot.height() * i / steps;
-        p.setPen(QPen(i == 0 ? t.axis : t.grid, 1));
-        p.drawLine(plot.left(), y, plot.right(), y);
-        p.setPen(t.muted);
-        p.drawText(QRect(0, y - 8, left - 6, 16), Qt::AlignRight | Qt::AlignVCenter,
-                   QString::number(val, 'f', val >= 100 ? 0 : 1));
-    }
-    p.setPen(t.axis);
-    p.drawLine(plot.left(), plot.top(), plot.left(), plot.bottom());
-
-    // X axis: fit the actual data span so short diagnostic runs remain readable.
-    double min_t = 1e18;
-    double max_t = -1e18;
-    for (const auto& s : series_) {
-        for (const auto& pt : s.points) {
-            min_t = qMin(min_t, pt.t_sec);
-            max_t = qMax(max_t, pt.t_sec);
-        }
-    }
-    if (max_t < min_t) { min_t = 0.0; max_t = 1.0; }
-    if (max_t - min_t < 1.0) { const double mid = (min_t + max_t) / 2.0; min_t = mid - 0.5; max_t = mid + 0.5; }
-    const auto map_x = [&](double t) {
-        return plot.left() + plot.width() * ((t - min_t) / (max_t - min_t));
+    const QFontMetrics fm(small);
+    std::vector<Trace> traces;
+    std::array<int, 3> occurrences{};
+    const auto add_trace = [&](core::ProbePathKind kind, const QString& name) {
+        const int repeats = occurrences[static_cast<std::size_t>(kind)]++;
+        const auto style = kind == core::ProbePathKind::Socks5Proxy ? Qt::DashLine : Qt::SolidLine;
+        traces.push_back({series_color(t, kind, repeats), name, style});
     };
-
-    const int x_count = qMax(1, x_labels_.size() - 1);
-    for (int i = 0; i <= x_count; ++i) {
-        const int x = plot.left() + plot.width() * i / x_count;
-        if (i > 0 && i < x_count) {
-            p.setPen(QPen(t.grid, 1, Qt::DotLine));
-            p.drawLine(x, plot.top(), x, plot.bottom());
-        }
-        p.setPen(t.muted);
-        const QString lbl = (i < x_labels_.size()) ? x_labels_[i] : QString();
-        const int label_w = 68;
-        const int tx = qBound(2, x - label_w / 2, qMax(2, width() - label_w - 2));
-        p.drawText(QRect(tx, plot.bottom() + 3, label_w, 16), Qt::AlignHCenter | Qt::AlignTop,
-                   fm.elidedText(lbl, Qt::ElideRight, label_w));
-    }
-
-    if (state_ != State::Normal) {
-        p.setPen(state_ == State::Error ? t.err : t.muted);
-        QFont msg_font = font();
-        msg_font.setPointSize(compact_ ? 8 : 9);
-        p.setFont(msg_font);
-        p.drawText(plot.adjusted(8, 8, -8, -8), Qt::AlignCenter,
-                   message_.isEmpty() ? QStringLiteral("暂无样本") : message_);
-        return;
-    }
     if (series_.empty()) {
-        p.setPen(t.muted);
-        p.drawText(plot.adjusted(8, 8, -8, -8), Qt::AlignCenter,
-                   QStringLiteral("暂无可用分组曲线（需同一目标 × 路径至少 3 条成功样本）"));
-        return;
+        for (auto kind : {core::ProbePathKind::Direct, core::ProbePathKind::HttpProxy, core::ProbePathKind::Socks5Proxy})
+            add_trace(kind, path_label(kind));
+    } else {
+        for (const auto& series : series_) add_trace(series.path, series_name(series));
+    }
+    const int right_info = qMin(fm.horizontalAdvance(range_label_), width() / 2 - 28);
+    p.setPen(t.muted);
+    p.drawText(QRect(width() - right_info - 5, 0, right_info + 4, 23), Qt::AlignVCenter | Qt::AlignRight,
+               fm.elidedText(range_label_, Qt::ElideLeft, right_info));
+    const int legend_limit = width() - right_info - 34;
+    int x = 5;
+    for (std::size_t i = 0; i < traces.size(); ++i) {
+        const auto& tr = traces[i];
+        const int available = legend_limit - x;
+        if (available < 78) {
+            p.setPen(t.muted);
+            p.drawText(QRect(x - 6, 0, 39, 23), Qt::AlignVCenter, QStringLiteral("+%1").arg(traces.size() - i));
+            break;
+        }
+        p.setPen(QPen(tr.color, 2.3, tr.style, Qt::RoundCap));
+        p.drawLine(x, 11, x + 18, 11);
+        const QString name = fm.elidedText(tr.name, Qt::ElideMiddle, qMin(available - 31, 154));
+        const int len = fm.horizontalAdvance(name);
+        p.setPen(t.text2);
+        p.drawText(QRect(x + 25, 0, len + 3, 23), Qt::AlignVCenter, name);
+        x += 25 + len + 23;
     }
 
-    for (const auto& s : series_) {
-        if (s.points.empty()) continue;
-        const QColor col = path_color(t, s.path);
-        p.setPen(QPen(col, 2.0, path_style(s.path)));
-        p.setRenderHint(QPainter::Antialiasing, true);
-        for (std::size_t i = 1; i < s.points.size(); ++i) {
-            const auto& a = s.points[i - 1];
-            const auto& b = s.points[i];
-            const double x1 = map_x(a.t_sec);
-            const double x2 = map_x(b.t_sec);
-            const double y1 = plot.bottom() - plot.height() * ((show_p95_ ? a.p95_ms : a.p50_ms) / max_val);
-            const double y2 = plot.bottom() - plot.height() * ((show_p95_ ? b.p95_ms : b.p50_ms) / max_val);
-            p.drawLine(QPointF(x1, y1), QPointF(x2, y2));
+    double max_value = 0;
+    double first = std::numeric_limits<double>::max();
+    double last = std::numeric_limits<double>::lowest();
+    const auto value = [this](const ChartPoint& pt) { return show_p95_ ? pt.p95_ms : pt.p50_ms; };
+    for (const auto& series : series_) {
+        for (const auto& pt : series.points) {
+            max_value = std::max(max_value, value(pt));
+            first = std::min(first, pt.t_sec);
+            last = std::max(last, pt.t_sec);
         }
-        const auto& last = s.points.back();
-        const double lx2 = map_x(last.t_sec);
-        const double ly2 = plot.bottom() - plot.height() * ((show_p95_ ? last.p95_ms : last.p50_ms) / max_val);
-        p.setBrush(col);
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPointF(lx2, ly2), 3.2, 3.2);
-        p.setBrush(Qt::NoBrush);
     }
+    max_value = series_.empty() ? 20. : tick_ceiling(max_value * 1.08);
+    if (first > last) { first = 0; last = 1; }
+    if (last - first < 1.0) {
+        const double middle = (first + last) * .5;
+        first = middle - .5;
+        last = middle + .5;
+    }
+    const auto axis_number = [](double number) {
+        const int decimals = number < 1 ? 3 : 1;
+        auto number_text = QString::number(number, 'f', decimals);
+        while (number_text.endsWith('0')) number_text.chop(1);
+        if (number_text.endsWith('.')) number_text.chop(1);
+        return number_text;
+    };
+    const int left = qMax(48, fm.horizontalAdvance(axis_number(max_value) + " ms") + 11);
+    const int top = compact_ ? 32 : 37;
+    const QRectF plot(left, top, qMax(10, width() - left - 14), qMax(10, height() - top - 26));
+    const int steps = plot.height() < 120 ? 3 : 4;
+    for (int i = 0; i <= steps; ++i) {
+        const int y = qRound(plot.bottom() - plot.height() * i / steps);
+        p.setPen(QPen(t.grid, 1, i ? Qt::DashLine : Qt::SolidLine));
+        p.drawLine(left, y, qRound(plot.right()), y);
+        p.setPen(t.muted);
+        QString tick = axis_number(max_value * i / steps);
+        if (i == steps) tick += " ms";
+        p.drawText(QRect(0, y - 10, left - 10, 20), Qt::AlignRight | Qt::AlignVCenter, tick);
+    }
+    const int intervals = qMax(1, static_cast<int>(x_labels_.size()) - 1);
+    for (int i = 0; i < x_labels_.size(); ++i) {
+        const int center = qRound(plot.left() + plot.width() * i / intervals);
+        const int text_width = fm.horizontalAdvance(x_labels_[i]) + 5;
+        const int start = qBound(0, center - text_width / 2, qMax(0, width() - text_width));
+        p.drawText(QRect(start, qRound(plot.bottom()) + 6, text_width, 19), Qt::AlignCenter, x_labels_[i]);
+    }
+
+    p.setRenderHint(QPainter::Antialiasing);
+    if (series_.empty() || state_ == State::Error) {
+        draw_empty(p, plot, t, state_, message_.isEmpty() ? QStringLiteral("暂无可用样本") : message_, compact_);
+        return;
+    }
+    const auto point = [&](const ChartPoint& pt) {
+        return QPointF(plot.left() + plot.width() * (pt.t_sec - first) / (last - first),
+                       plot.bottom() - plot.height() * value(pt) / max_value);
+    };
+    const bool hovering = cursor_ && plot.contains(*cursor_);
+    const ChartPoint* nearest = nullptr;
+    std::size_t selected = 0;
+    double distance = std::numeric_limits<double>::max();
+    p.save();
+    if (reveal_.state() == QAbstractAnimation::Running && motion_enabled(this)) {
+        p.setClipRect(QRectF(0, 0, width() * reveal_.currentValue().toReal(), height()));
+    }
+    for (std::size_t i = 0; i < series_.size(); ++i) {
+        const auto& series = series_[i];
+        if (series.points.empty()) continue;
+        const auto& tr = traces[i];
+        QPainterPath line;
+        line.moveTo(point(series.points.front()));
+        for (const auto& pt : series.points) {
+            const auto pos = point(pt);
+            line.lineTo(pos);
+            if (hovering) {
+                const double score = QLineF(*cursor_, pos).length();
+                if (score < distance) {
+                    selected = i;
+                    nearest = &pt;
+                    distance = score;
+                }
+            }
+        }
+        if (series.points.size() > 1) {
+            QPainterPath area = line;
+            area.lineTo(point(series.points.back()).x(), plot.bottom());
+            area.lineTo(point(series.points.front()).x(), plot.bottom());
+            area.closeSubpath();
+            QLinearGradient fill(plot.topLeft(), plot.bottomLeft());
+            fill.setColorAt(0, translucent(tr.color, series_.size() == 1 ? 62 : 27));
+            fill.setColorAt(1, translucent(tr.color, 0));
+            p.fillPath(area, fill);
+            p.setPen(QPen(tr.color, 2.35, tr.style, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(line);
+        }
+        const QPointF end = point(series.points.back());
+        p.setPen(Qt::NoPen);
+        p.setBrush(translucent(tr.color, 35));
+        p.drawEllipse(end, 7., 7.);
+        p.setBrush(tr.color);
+        p.setPen(QPen(t.surface, 1.5));
+        p.drawEllipse(end, 4.1, 4.1);
+    }
+    p.restore();
+    if (!nearest) return;
+    const auto& trace = traces[selected];
+    const QPointF at = point(*nearest);
+    p.setPen(QPen(t.axis, 1, Qt::DashLine));
+    p.drawLine(QPointF(at.x(), plot.top()), QPointF(at.x(), plot.bottom()));
+    p.setBrush(t.surface);
+    p.setPen(QPen(trace.color, 2.6));
+    p.drawEllipse(at, 4.5, 4.5);
+    const double box_width = 192;
+    const double box_left = at.x() + 16 + box_width < plot.right() ? at.x() + 16 : at.x() - box_width - 16;
+    const double box_top = qBound(plot.top(), at.y() - 29, qMax(plot.top(), plot.bottom() - 58));
+    const QRectF card(box_left, box_top, box_width, 58);
+    p.setBrush(t.surface);
+    p.setPen(QPen(t.border, 1));
+    p.drawRoundedRect(card, 10, 10);
+    p.setPen(trace.color);
+    p.drawText(card.adjusted(11, 6, -11, -30), Qt::AlignVCenter, fm.elidedText(trace.name, Qt::ElideMiddle, 168));
+    p.setPen(t.text);
+    const QString ms = value(*nearest) < .1 ? QStringLiteral("<0.1") : QString::number(value(*nearest), 'f', 1);
+    p.drawText(card.adjusted(11, 28, -11, -6), Qt::AlignVCenter,
+               QStringLiteral("%1   %2 ms   ·   %3 个样本")
+                   .arg(show_p95_ ? "p95" : "p50", ms).arg(nearest->successes));
 }
 
 } // namespace netscope::gui

@@ -60,8 +60,7 @@ public:
         r.host = target.host;
         r.port = target.port;
         r.path = proxy ? proxy->kind : core::ProbePathKind::Direct;
-        r.actual_path = proxy ? (proxy->display() + " [proxy-side DNS]")
-                              : "direct [WinHTTP NO_PROXY, no system proxy inheritance]";
+        r.actual_path = core::describe_path(proxy);
         r.timestamp = core::Clock::now();
 
         auto elapsed_ms = [&] {
@@ -97,9 +96,21 @@ public:
             }
         }
 
+        if (token.is_cancelled()) return cancelled();
+        if (proxy) {
+            r.icmp_interpretation = "not_applicable (ICMP does not traverse HTTP/SOCKS5 proxy)";
+            if (!config.tcp_enabled && !config.http_enabled) {
+                r.error = core::make_error(core::ErrorCode::Unsupported, "icmp",
+                    "ICMP cannot traverse an explicit proxy");
+                add_stage(r, "icmp", r.error, 0);
+                r.total_duration_ms = elapsed_ms();
+                return r;
+            }
+        }
+
         // Stage 1: local resolution of the actual connection endpoint only.
+        DnsOutcome endpoint;
         {
-            if (token.is_cancelled()) return cancelled();
             auto t0 = std::chrono::steady_clock::now();
             auto dns = probe_dns(proxy ? proxy->host : target.host, config.timeout_ms, token);
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -114,6 +125,7 @@ public:
                 r.total_duration_ms = elapsed_ms();
                 return r;
             }
+            endpoint = std::move(dns.value());
         }
 
         const bool direct = !proxy.has_value();
@@ -124,32 +136,38 @@ public:
         if (config.icmp_enabled && direct) {
             if (token.is_cancelled()) return cancelled();
             auto t0 = std::chrono::steady_clock::now();
-            auto icmp = probe_icmp(target.host, config.samples, config.sample_interval_ms,
-                                   config.timeout_ms, token);
+            core::Result<IcmpOutcome> icmp = endpoint.first_ipv4.empty()
+                ? core::Result<IcmpOutcome>(core::make_error(core::ErrorCode::Unsupported, "icmp",
+                    "ICMP requires an IPv4 target"))
+                : probe_icmp(endpoint.first_ipv4, config.samples, config.sample_interval_ms,
+                             config.timeout_ms, token);
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count();
             if (icmp.ok()) {
-                icmp_outcome = icmp.value();
-                r.icmp_rtt_ms = icmp.value().rtt_ms;
-                r.icmp_sent = icmp.value().sent;
-                r.icmp_received = icmp.value().received;
-                add_stage(r, "icmp", {}, ms);
+                icmp_outcome = std::move(icmp.value());
+                r.icmp_rtt_ms = std::move(icmp_outcome->rtt_ms);
+                r.icmp_sent = icmp_outcome->sent;
+                r.icmp_received = icmp_outcome->received;
+                if (r.icmp_received == 0) {
+                    const int code = icmp_outcome->last_status_code;
+                    const bool timeout = code == IP_REQ_TIMED_OUT || code == ERROR_TIMEOUT;
+                    add_stage(r, "icmp", core::make_error(
+                        timeout ? core::ErrorCode::Timeout : core::ErrorCode::Unreachable,
+                        "icmp", "no ICMP echo reply", code), ms);
+                } else {
+                    add_stage(r, "icmp", {}, ms);
+                }
             } else {
                 add_stage(r, "icmp", icmp.error(), ms);
             }
-        } else if (!direct) {
-            r.icmp_interpretation = "not_applicable (ICMP does not traverse HTTP/SOCKS5 proxy)";
         }
 
         // Stage 3: TCP connect to target (direct) or proxy (explicit proxy path).
-        core::ProbeError first_error;
-        if (!r.stages.empty() && !r.stages.back().ok && first_error.ok()) first_error = r.stages.back().error;
         if (config.tcp_enabled) {
             if (token.is_cancelled()) return cancelled();
-            const std::string connect_host = proxy ? proxy->host : target.host;
             const uint16_t connect_port = proxy ? proxy->port : target.port;
             auto t0 = std::chrono::steady_clock::now();
-            auto tcp = probe_tcp(connect_host, connect_port, config.timeout_ms, token);
+            auto tcp = probe_tcp(endpoint.first_ip, connect_port, config.timeout_ms, token);
             auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - t0).count();
             if (tcp.ok()) {
@@ -163,7 +181,6 @@ public:
                         "cannot connect to explicit proxy: " + mapped.message, mapped.raw_code);
                 }
                 add_stage(r, proxy ? "tcp_proxy" : "tcp_target", mapped, ms);
-                if (first_error.ok()) first_error = mapped;
             }
         }
         if (direct) {
@@ -214,8 +231,9 @@ public:
                 r.error = err;
             }
         } else {
+            if (token.is_cancelled()) return cancelled();
             r.success = tcp_outcome.has_value() || (icmp_outcome && icmp_outcome->received > 0);
-            r.error = r.success ? core::ProbeError{} : first_error;
+            if (!r.success) r.error = r.stages.back().error;
         }
 
         r.total_duration_ms = elapsed_ms();

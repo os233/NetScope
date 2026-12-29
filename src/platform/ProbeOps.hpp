@@ -14,6 +14,7 @@ namespace netscope::platform {
 struct DnsOutcome {
     std::string first_ip;
     int64_t duration_ms = 0;
+    std::string first_ipv4; // ICMPv4 can use a later IPv4 answer on dual-stack hosts.
 };
 
 struct TcpOutcome {

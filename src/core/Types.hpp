@@ -25,6 +25,8 @@ struct ProxySpec {
     std::string display() const; // credentials always masked
 };
 
+std::string describe_path(const std::optional<ProxySpec>& proxy);
+
 struct ProbeTarget {
     std::string id;
     std::string host;
@@ -113,6 +115,7 @@ struct SystemSnapshot {
 Result<ProxySpec> parse_proxy(const std::string& scheme_host_port, bool allow_credentials = false);
 
 std::string format_time_iso(TimePoint tp);
+std::optional<TimePoint> try_parse_time_iso(const std::string& s);
 TimePoint parse_time_iso(const std::string& s);
 
 } // namespace netscope::core

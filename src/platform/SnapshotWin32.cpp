@@ -44,12 +44,15 @@ std::string prefix_to_string(const IP_ADDRESS_PREFIX& prefix) {
 
 std::wstring reg_string(HKEY key, const wchar_t* name) {
     DWORD type = 0, size = 0;
-    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &size) != ERROR_SUCCESS || size == 0) return {};
+    if (RegQueryValueExW(key, name, nullptr, &type, nullptr, &size) != ERROR_SUCCESS ||
+        (type != REG_SZ && type != REG_EXPAND_SZ) || !size || size % sizeof(wchar_t)) return {};
     std::wstring value(size / sizeof(wchar_t), L'\0');
     DWORD out_size = size;
-    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &out_size) != ERROR_SUCCESS) {
+    if (RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<LPBYTE>(value.data()), &out_size) != ERROR_SUCCESS ||
+        (type != REG_SZ && type != REG_EXPAND_SZ) || out_size % sizeof(wchar_t)) {
         return {};
     }
+    value.resize(out_size / sizeof(wchar_t));
     while (!value.empty() && value.back() == L'\0') value.pop_back();
     return value;
 }
@@ -66,6 +69,7 @@ std::string wide_to_utf8(const std::wstring& w) {
 } // namespace
 
 core::Result<core::SystemSnapshot> SnapshotWin32::collect(const core::CancellationToken& token) {
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "snapshot", "cancelled");
     WinsockInit wsa;
     core::SystemSnapshot snap;
     snap.timestamp = core::Clock::now();
@@ -111,6 +115,7 @@ core::Result<core::SystemSnapshot> SnapshotWin32::collect(const core::Cancellati
     }
 
     // 2) Default routes (read-only GetIpForwardTable2, RAII free).
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "snapshot", "cancelled");
     MIB_IPFORWARD_TABLE2* raw_table = nullptr;
     if (GetIpForwardTable2(AF_UNSPEC, &raw_table) == NO_ERROR && raw_table != nullptr) {
         std::unique_ptr<MIB_IPFORWARD_TABLE2, decltype(&FreeMibTable)> table(raw_table, &FreeMibTable);
@@ -130,6 +135,7 @@ core::Result<core::SystemSnapshot> SnapshotWin32::collect(const core::Cancellati
     }
 
     // 3) System proxy (read-only registry query; credentials masked).
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "snapshot", "cancelled");
     HKEY key = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER,
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",

@@ -1,13 +1,8 @@
 #include "Types.hpp"
-#include "Redaction.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <cstdlib>
-#include <ctime>
-#include <sstream>
-#include <string_view>
 
 namespace netscope::core {
 
@@ -28,6 +23,11 @@ std::string ProxySpec::display() const {
     else out += host;
     out += ":" + std::to_string(port);
     return out;
+}
+
+std::string describe_path(const std::optional<ProxySpec>& proxy) {
+    return proxy ? proxy->display() + " [proxy-side DNS]"
+                 : "direct [WinHTTP NO_PROXY, no system proxy inheritance]";
 }
 
 namespace {
@@ -138,20 +138,16 @@ Result<ProxySpec> parse_proxy(const std::string& scheme_host_port, bool allow_cr
 }
 
 std::string format_time_iso(TimePoint tp) {
-    auto ms_since_epoch = std::chrono::duration_cast<Milliseconds>(tp.time_since_epoch()).count();
-    std::time_t secs = static_cast<std::time_t>(ms_since_epoch / 1000);
-    int millis = static_cast<int>(ms_since_epoch % 1000);
-    if (millis < 0) { millis += 1000; secs -= 1; }
-    std::tm utc{};
-#ifdef _WIN32
-    gmtime_s(&utc, &secs);
-#else
-    gmtime_r(&secs, &utc);
-#endif
+    // Use the same UTC calendar as the reader, including dates outside the
+    // Windows CRT gmtime range and fractional seconds before the Unix epoch.
+    const auto day = std::chrono::floor<std::chrono::days>(tp);
+    const std::chrono::year_month_day date(day);
+    const std::chrono::hh_mm_ss time(std::chrono::floor<Milliseconds>(tp) - day);
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ",
-        utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
-        utc.tm_hour, utc.tm_min, utc.tm_sec, millis);
+    std::snprintf(buf, sizeof(buf), "%04d-%02u-%02uT%02d:%02d:%02d.%03dZ",
+        static_cast<int>(date.year()), static_cast<unsigned>(date.month()), static_cast<unsigned>(date.day()),
+        static_cast<int>(time.hours().count()), static_cast<int>(time.minutes().count()),
+        static_cast<int>(time.seconds().count()), static_cast<int>(time.subseconds().count()));
     return buf;
 }
 
@@ -170,8 +166,8 @@ bool parse_int_field(const std::string& s, std::size_t pos, std::size_t len, int
 
 } // namespace
 
-TimePoint parse_time_iso(const std::string& s) {
-    if (s.size() < 20) return TimePoint{};
+std::optional<TimePoint> try_parse_time_iso(const std::string& s) {
+    if ((s.size() != 20 && s.size() != 24) || s.back() != 'Z') return std::nullopt;
     int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0, ms = 0;
     if (!parse_int_field(s, 0, 4, y) || s[4] != '-' ||
         !parse_int_field(s, 5, 2, mo) || s[7] != '-' ||
@@ -179,22 +175,19 @@ TimePoint parse_time_iso(const std::string& s) {
         !parse_int_field(s, 11, 2, h) || s[13] != ':' ||
         !parse_int_field(s, 14, 2, mi) || s[16] != ':' ||
         !parse_int_field(s, 17, 2, se)) {
-        return TimePoint{};
+        return std::nullopt;
     }
-    if (s.size() >= 24 && s[19] == '.') parse_int_field(s, 20, 3, ms);
-    std::tm utc{};
-    utc.tm_year = y - 1900;
-    utc.tm_mon = mo - 1;
-    utc.tm_mday = d;
-    utc.tm_hour = h;
-    utc.tm_min = mi;
-    utc.tm_sec = se;
-#ifdef _WIN32
-    std::time_t t = _mkgmtime(&utc);
-#else
-    std::time_t t = timegm(&utc);
-#endif
-    return TimePoint(Milliseconds(static_cast<long long>(t) * 1000 + ms));
+    if (s.size() == 24 && (s[19] != '.' || !parse_int_field(s, 20, 3, ms))) return std::nullopt;
+    if (h > 23 || mi > 59 || se > 59) return std::nullopt;
+    const std::chrono::year_month_day date{std::chrono::year{y},
+        std::chrono::month{static_cast<unsigned>(mo)}, std::chrono::day{static_cast<unsigned>(d)}};
+    if (!date.ok()) return std::nullopt;
+    return std::chrono::sys_days{date} + std::chrono::hours{h} + std::chrono::minutes{mi}
+        + std::chrono::seconds{se} + Milliseconds{ms};
+}
+
+TimePoint parse_time_iso(const std::string& s) {
+    return try_parse_time_iso(s).value_or(TimePoint{});
 }
 
 } // namespace netscope::core

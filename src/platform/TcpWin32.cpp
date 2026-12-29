@@ -1,30 +1,23 @@
 #include "ProbeOps.hpp"
 #include <chrono>
-#include <cstring>
 
 namespace netscope::platform {
 namespace {
 
-bool resolve_first_address(const std::string& host, SOCKADDR_STORAGE& out, int& family, int& len) {
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_flags = AI_NUMERICHOST;
-    addrinfo* result = nullptr;
-    if (getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) return false;
-    family = result->ai_family;
-    len = static_cast<int>(result->ai_addrlen);
-    std::memcpy(&out, result->ai_addr, static_cast<std::size_t>(len));
-    freeaddrinfo(result);
-    return true;
-}
-
-void set_port(SOCKADDR_STORAGE& addr, int family, uint16_t port) {
-    if (family == AF_INET) {
-        reinterpret_cast<SOCKADDR_IN*>(&addr)->sin_port = htons(port);
-    } else if (family == AF_INET6) {
-        reinterpret_cast<SOCKADDR_IN6*>(&addr)->sin6_port = htons(port);
+int socket_address(const std::string& ip, uint16_t port, SOCKADDR_STORAGE& addr) {
+    auto* v4 = reinterpret_cast<SOCKADDR_IN*>(&addr);
+    if (InetPtonA(AF_INET, ip.c_str(), &v4->sin_addr) == 1) {
+        v4->sin_family = AF_INET;
+        v4->sin_port = htons(port);
+        return sizeof(*v4);
     }
+    auto* v6 = reinterpret_cast<SOCKADDR_IN6*>(&addr);
+    if (InetPtonA(AF_INET6, ip.c_str(), &v6->sin6_addr) == 1) {
+        v6->sin6_family = AF_INET6;
+        v6->sin6_port = htons(port);
+        return sizeof(*v6);
+    }
+    return 0;
 }
 
 } // namespace
@@ -65,18 +58,16 @@ core::Result<ScopedSocket> connect_socket(const std::string& host, uint16_t port
     };
 
     SOCKADDR_STORAGE addr{};
-    int family = AF_UNSPEC, len = 0;
-    auto dns = probe_dns(host, timeout_ms, token);
-    if (!dns.ok()) return dns.error();
-    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "connect", "cancelled");
-    if (!resolve_first_address(dns.value().first_ip, addr, family, len)) {
-        int err = WSAGetLastError();
-        return core::make_error(core::ErrorCode::DnsFailure, "connect",
-            "cannot resolve connect address", err);
+    int len = socket_address(host, port, addr);
+    if (!len) {
+        auto dns = probe_dns(host, timeout_ms, token);
+        if (!dns.ok()) return dns.error();
+        len = socket_address(dns->first_ip, port, addr);
+        if (!len) return core::make_error(core::ErrorCode::DnsFailure, "connect", "invalid connect address");
     }
-    set_port(addr, family, port);
+    if (token.is_cancelled()) return core::make_error(core::ErrorCode::Cancelled, "connect", "cancelled");
 
-    ScopedSocket s(::socket(family, SOCK_STREAM, IPPROTO_TCP));
+    ScopedSocket s(::socket(addr.ss_family, SOCK_STREAM, IPPROTO_TCP));
     if (s.get() == INVALID_SOCKET) return socket_error("connect", WSAGetLastError());
     u_long nonblocking = 1;
     if (ioctlsocket(s.get(), FIONBIO, &nonblocking) != 0) return socket_error("connect", WSAGetLastError());
@@ -95,8 +86,10 @@ core::Result<ScopedSocket> connect_socket(const std::string& host, uint16_t port
             fd_set writefds{};
             FD_ZERO(&writefds);
             FD_SET(s.get(), &writefds);
+            // Winsock signals failed non-blocking connects in the exception set.
+            fd_set exceptfds = writefds;
             timeval tv{slice / 1000, (slice % 1000) * 1000};
-            int sel = ::select(0, nullptr, &writefds, nullptr, &tv);
+            int sel = ::select(0, nullptr, &writefds, &exceptfds, &tv);
             if (sel < 0) return socket_error("connect", WSAGetLastError());
             if (sel == 0) continue;
             int so_err = 0;
@@ -105,6 +98,9 @@ core::Result<ScopedSocket> connect_socket(const std::string& host, uint16_t port
                 return socket_error("connect", WSAGetLastError());
             }
             if (so_err != 0) return socket_error("connect", so_err);
+            if (FD_ISSET(s.get(), &exceptfds)) {
+                return core::make_error(core::ErrorCode::Unreachable, "connect", "TCP connect failed");
+            }
             break;
         }
     }

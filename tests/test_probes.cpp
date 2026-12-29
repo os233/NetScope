@@ -49,6 +49,11 @@ core::ProbeConfig fast_config() {
 
 NS_TEST(probes, snapshot_readonly_and_masked) {
     auto backend = platform::make_probe_backend_win32();
+    core::CancellationToken stopped;
+    stopped.cancel();
+    auto aborted = backend->snapshot(stopped);
+    CHECK(!aborted.ok());
+    CHECK_EQ(aborted.error().code, core::ErrorCode::Cancelled);
     core::CancellationToken token;
     auto snap = backend->snapshot(token);
     CHECK(snap.ok());
@@ -96,6 +101,46 @@ NS_TEST(probes, wsa_error_classification) {
     CHECK_EQ(platform::classify_wsa_error(WSAECONNREFUSED), core::ErrorCode::ConnectionRefused);
     CHECK_EQ(platform::classify_wsa_error(WSAETIMEDOUT), core::ErrorCode::Timeout);
     CHECK_EQ(platform::classify_wsa_error(WSAENETUNREACH), core::ErrorCode::Unreachable);
+    return 0;
+}
+
+NS_TEST(probes, icmp_only_proxy_has_an_explicit_failure) {
+    auto backend = platform::make_probe_backend_win32();
+    auto cfg = fast_config();
+    cfg.tcp_enabled = false;
+    cfg.http_enabled = false;
+    const core::ProxySpec proxy{core::ProbePathKind::HttpProxy, "127.0.0.1", 18080, {}, {}};
+    auto result = backend->probe(local_target(8080), cfg, proxy, {});
+    CHECK(result.ok());
+    CHECK(!result.value().success);
+    CHECK_EQ(result.value().error.code, core::ErrorCode::Unsupported);
+    CHECK_EQ(result.value().error.stage, "icmp");
+    CHECK_EQ(result.value().path, proxy.kind);
+    CHECK_EQ(result.value().icmp_sent, 0);
+    return 0;
+}
+
+NS_TEST(probes, pre_cancelled_icmp_skips_address_lookup) {
+    core::CancellationToken cancelled;
+    cancelled.cancel();
+    auto result = platform::probe_icmp("::1", 1, 0, 200, cancelled);
+    CHECK(!result.ok());
+    CHECK_EQ(result.error().code, core::ErrorCode::Cancelled);
+    return 0;
+}
+
+NS_TEST(probes, ipv6_only_is_not_reported_as_successful_icmp) {
+    auto backend = platform::make_probe_backend_win32();
+    auto cfg = fast_config();
+    cfg.tcp_enabled = false;
+    cfg.http_enabled = false;
+    const core::ProbeTarget target{"v6", "::1", 8080, {}, "IPv6 loopback"};
+    auto result = backend->probe(target, cfg, std::nullopt, {});
+    CHECK(result.ok());
+    CHECK(!result->success);
+    CHECK_EQ(result->error.code, core::ErrorCode::Unsupported);
+    CHECK_EQ(result->error.stage, "icmp");
+    CHECK_EQ(result->icmp_sent, 0);
     return 0;
 }
 

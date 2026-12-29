@@ -2,8 +2,7 @@
 #include "TaskScheduler.hpp"
 #include <algorithm>
 #include <mutex>
-#include <set>
-#include <tuple>
+#include <utility>
 
 namespace netscope::core {
 
@@ -36,65 +35,53 @@ std::vector<ProbeResult> Engine::run(const std::vector<ProbeJob>& jobs,
                                      const std::function<void(const ProbeResult&)>& on_result) {
     std::vector<ProbeResult> results;
     if (jobs.empty()) return results;
-    auto cfg = validate_config(config);
+    const auto failure = [&](std::size_t index, const ProbeError& error) {
+        const auto& job = jobs[index];
+        ProbeResult r;
+        r.target_id = job.target.id;
+        r.target_label = job.target.label;
+        r.host = job.target.host;
+        r.port = job.target.port;
+        r.path = job.proxy ? job.proxy->kind : ProbePathKind::Direct;
+        r.actual_path = describe_path(job.proxy);
+        r.error = error;
+        return r;
+    };
+    const auto cfg = validate_config(config);
     if (!cfg.ok()) {
-        ProbeResult err;
-        err.target_id = jobs.front().target.id;
-        err.host = jobs.front().target.host;
-        err.error = cfg.error();
-        err.actual_path = "invalid_config";
-        err.timestamp = Clock::now();
-        results.push_back(std::move(err));
+        results.push_back(failure(0, cfg.error()));
+        results.back().actual_path = "invalid_config";
+        if (on_result) on_result(results.back());
         return results;
     }
 
+    // A submission, not a target or path, identifies one result. Jobs can be identical.
+    results.reserve(jobs.size());
+    std::vector<bool> completed(jobs.size());
     std::mutex mu;
-    {
-        TaskScheduler scheduler(static_cast<std::size_t>(cfg.value().max_concurrency));
-        for (const auto& job : jobs) {
-            scheduler.submit([&, job](const CancellationToken& worker_token) {
+    const auto publish = [&](std::size_t index, ProbeResult result) {
+        std::lock_guard lock(mu);
+        completed[index] = true;
+        results.push_back(std::move(result));
+        if (on_result) on_result(results.back());
+    };
+    if (!token.is_cancelled()) {
+        TaskScheduler scheduler(std::min(jobs.size(), static_cast<std::size_t>(cfg->max_concurrency)));
+        for (std::size_t i = 0; i < jobs.size() && !token.is_cancelled(); ++i) {
+            scheduler.submit([&, i](const CancellationToken& worker_token) {
                 if (token.is_cancelled() || worker_token.is_cancelled()) return;
+                const auto& job = jobs[i];
                 auto outcome = backend_.probe(job.target, cfg.value(), job.proxy, token);
-                ProbeResult r;
-                if (outcome.ok()) {
-                    r = outcome.value();
-                } else {
-                    r.target_id = job.target.id;
-                    r.target_label = job.target.label;
-                    r.host = job.target.host;
-                    r.port = job.target.port;
-                    r.path = job.proxy ? job.proxy->kind : ProbePathKind::Direct;
-                    r.actual_path = job.proxy ? job.proxy->display() : "direct";
-                    r.timestamp = Clock::now();
-                    r.error = outcome.error();
-                }
-                {
-                    std::lock_guard<std::mutex> lock(mu);
-                    results.push_back(r);
-                    if (on_result) on_result(r);
-                }
+                publish(i, outcome.ok() ? std::move(outcome.value()) : failure(i, outcome.error()));
             });
         }
         scheduler.wait(token);
-    } // all worker threads joined before reading results
+    } // Join before examining the per-submission flags or publishing cancelled jobs.
 
-    // Emit explicit Cancelled placeholders for jobs that never ran, so callers get a stable result count.
-    std::set<std::tuple<std::string, int>> completed;
-    for (const auto& r : results) completed.insert({r.target_id, static_cast<int>(r.path)});
     if (token.is_cancelled()) {
-        for (const auto& job : jobs) {
-            auto key = std::make_tuple(job.target.id, static_cast<int>(job.proxy ? job.proxy->kind : ProbePathKind::Direct));
-            if (completed.count(key)) continue;
-            ProbeResult r;
-            r.target_id = job.target.id;
-            r.target_label = job.target.label;
-            r.host = job.target.host;
-            r.port = job.target.port;
-            r.path = job.proxy ? job.proxy->kind : ProbePathKind::Direct;
-            r.actual_path = job.proxy ? job.proxy->display() : "direct";
-            r.timestamp = Clock::now();
-            r.error = make_error(ErrorCode::Cancelled, "run", "cancelled before start");
-            results.push_back(std::move(r));
+        const auto error = make_error(ErrorCode::Cancelled, "run", "cancelled before start");
+        for (std::size_t i = 0; i < jobs.size(); ++i) {
+            if (!completed[i]) publish(i, failure(i, error));
         }
     }
     return results;

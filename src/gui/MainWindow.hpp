@@ -1,39 +1,38 @@
 #pragma once
 #include "Engine.hpp"
+#include "LocalTasks.hpp"
 #include "SessionModel.hpp"
 #include "TrendChart.hpp"
-#include <QBoxLayout>
-#include <QGridLayout>
 #include <QMainWindow>
 #include <atomic>
-#include <chrono>
-#include <cstddef>
 #include <memory>
-#include <string>
 #include <thread>
 #include <vector>
 
 class QButtonGroup;
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QFrame;
-class QHBoxLayout;
 class QLabel;
 class QLineEdit;
-class QProgressBar;
 class QPushButton;
 class QScrollArea;
 class QSpinBox;
 class QSplitter;
 class QStackedWidget;
-class QTableWidget;
 class QTabWidget;
-class QVBoxLayout;
+class QTimer;
 
 namespace netscope::core { class CancellationToken; }
-namespace netscope::storage { class HistoryStore; }
+namespace netscope::storage { class HistoryStore; struct HistoryRead; }
 
 namespace netscope::gui {
+
+class ActivityIsland;
+class ResultTable;
+class RevealPanel;
+class TransitionLayer;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -44,6 +43,7 @@ public:
 protected:
     void resizeEvent(QResizeEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
+    void showEvent(QShowEvent* event) override;
 
 private slots:
     void start_or_cancel();
@@ -61,6 +61,7 @@ private slots:
     void refresh_history();
     void export_history_csv();
     void export_history_json();
+    void write_export(bool history, bool json, const QString& path);
     void clear_local_history();
 
 signals:
@@ -70,55 +71,56 @@ signals:
 private:
     void build_ui();
     QWidget* build_overview();
+    QWidget* build_config(QWidget* parent);
+    QWidget* build_metrics(QWidget* parent);
+    QWidget* build_chart(QWidget* parent, bool compare);
+    void build_results(QWidget* page);
     QWidget* build_compare();
     QWidget* build_snapshot_view();
     QWidget* build_history_view();
     QWidget* build_settings_view();
     void apply_theme(bool dark);
     void update_compact_layout();
+    void update_config();
+    void update_actions();
     void refresh_overview();
     void refresh_kpi();
     void refresh_charts();
     void refresh_group_cards();
-    void refresh_history_table();
+    void load_history(bool notify);
+    void display_history(const storage::HistoryRead& read);
+    void save_history(const core::ProbeResult& result);
+    void display_snapshot(core::Result<core::SystemSnapshot> snapshot);
+    void filter_history();
     void append_row(const core::ProbeResult& r);
     void set_config_enabled(bool enabled);
     void cancel_probe_if_running();
-    bool build_jobs(std::vector<core::ProbeJob>& jobs,
-                    core::ProbeConfig& cfg,
-                    QString& error);
-    void set_status_text(const QString& head, const QString& summary,
-                         const QString& foot, const QString& pill, const QString& pill_role);
+    bool build_jobs(std::vector<core::ProbeJob>& jobs, core::ProbeConfig& cfg, QString& error);
+    void set_status_text(const QString& head, const QString& summary, const QString& foot,
+                         const QString& pill, const QString& pill_role);
+    void export_results(bool history, bool json);
     QStringList time_labels(std::chrono::seconds window) const;
 
     QWidget* central_ = nullptr;
     QWidget* side_ = nullptr;
-    QVBoxLayout* right_ = nullptr;
-    QScrollArea* pages_scroll_ = nullptr;
+    QWidget* header_ = nullptr;
     QPushButton* nav_buttons_[5]{};
     QPushButton* light_btn_ = nullptr;
     QPushButton* dark_btn_ = nullptr;
+    QPushButton* theme_previews_[2]{};
     QBoxLayout* theme_row_ = nullptr;
     QLabel* page_title_ = nullptr;
     QLabel* page_sub_ = nullptr;
     QPushButton* primary_btn_ = nullptr;
     QPushButton* export_btn_ = nullptr;
     QPushButton* clear_results_btn_ = nullptr;
+    QPushButton* clear_history_btn_ = nullptr;
     QLabel* history_warn_ = nullptr;
     QStackedWidget* pages_ = nullptr;
+    ActivityIsland* island_ = nullptr;
+    TransitionLayer* transition_ = nullptr;
+    bool first_show_ = true;
 
-    // Compact config
-    QGridLayout* cfg_grid_ = nullptr;
-    QWidget* cfg_target_ = nullptr;
-    QWidget* cfg_url_ = nullptr;
-    QWidget* cfg_proxy_ = nullptr;
-    QWidget* cfg_addr_ = nullptr;
-    QWidget* cfg_timeout_ = nullptr;
-    QWidget* cfg_icmp_ = nullptr;
-    QWidget* cfg_concurrency_ = nullptr;
-    QWidget* cfg_public_ = nullptr;
-    QGridLayout* kpi_grid_ = nullptr;
-    QWidget* metrics_panel_ = nullptr;
     QLineEdit* target_edit_ = nullptr;
     QLineEdit* url_edit_ = nullptr;
     QLineEdit* http_proxy_edit_ = nullptr;
@@ -132,9 +134,11 @@ private:
     QPushButton* direct_chip_ = nullptr;
     QPushButton* http_chip_ = nullptr;
     QPushButton* socks_chip_ = nullptr;
-    QProgressBar* progress_ = nullptr;
+    QPushButton* advanced_ = nullptr;
+    RevealPanel* proxy_fields_ = nullptr;
+    RevealPanel* options_ = nullptr;
+    QLabel* scope_hint_ = nullptr;
 
-    // KPI
     QFrame* status_card_ = nullptr;
     QLabel* status_head_ = nullptr;
     QLabel* status_pill_ = nullptr;
@@ -142,42 +146,57 @@ private:
     QLabel* status_foot_ = nullptr;
     QLabel* kpi_values_[5]{};
     QLabel* kpi_hints_[5]{};
-
-    // Charts and bottom zone
+    QStackedWidget* latency_panel_ = nullptr;
+    QLabel* grouping_caption_ = nullptr;
+    QLabel* result_count_ = nullptr;
     TrendChart* overview_chart_ = nullptr;
     TrendChart* compare_chart_ = nullptr;
     QComboBox* overview_target_ = nullptr;
     QComboBox* compare_target_ = nullptr;
-    QButtonGroup* window_group_ = nullptr;
-    QButtonGroup* metric_group_ = nullptr;
+    QButtonGroup* window_groups_[2]{};
+    QButtonGroup* metric_groups_[2]{};
     QWidget* results_panel_ = nullptr;
     QWidget* snapshot_panel_ = nullptr;
     QSplitter* bottom_wide_ = nullptr;
     QTabWidget* bottom_tabs_ = nullptr;
-    QTableWidget* table_ = nullptr;
+    ResultTable* table_ = nullptr;
     QScrollArea* compact_snapshot_area_ = nullptr;
-
-    // Other views
     QScrollArea* compare_cards_area_ = nullptr;
+    QLabel* group_count_ = nullptr;
     QScrollArea* snapshot_detail_area_ = nullptr;
-    QTableWidget* history_table_ = nullptr;
+    QLabel* snapshot_time_ = nullptr;
+    ResultTable* history_table_ = nullptr;
     QLabel* history_count_ = nullptr;
-    QLabel* data_dir_label_ = nullptr;
+    QLineEdit* history_search_ = nullptr;
+    QTimer* refresh_timer_ = nullptr;
 
     std::unique_ptr<core::CancellationToken> token_;
     std::unique_ptr<storage::HistoryStore> history_store_;
+    LocalTasks local_tasks_{this};
+    core::CancellationToken history_request_;
+    core::CancellationToken snapshot_request_;
     std::thread worker_;
     std::atomic<bool> running_{false};
     SessionModel session_;
-    std::vector<core::ProbeResult> history_results_;
+    std::size_t history_total_ = 0;
+    std::size_t history_skipped_ = 0;
+    bool history_loading_ = false;
+    bool history_clearing_ = false;
+    QString history_error_;
+    bool exporting_ = false;
+    int pending_writes_ = 0;
+    bool finish_pending_ = false;
+    bool close_pending_ = false;
     core::SystemSnapshot snapshot_{};
     bool snapshot_valid_ = false;
+    bool snapshot_loading_ = false;
+    bool snapshot_notify_ = false;
+    bool copy_pending_ = false;
     bool dark_theme_ = false;
     bool compact_ = false;
     int window_seconds_ = 300;
     bool show_p95_ = false;
     bool history_enabled_ = true;
-    core::TimePoint run_started_at_ = core::Clock::now();
     RunProgress run_progress_;
     int run_ok_ = 0;
     int run_fail_ = 0;

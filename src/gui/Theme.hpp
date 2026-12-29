@@ -9,7 +9,7 @@ struct ThemeTokens {
     QColor bg, surface, subtle, seg, head;
     QColor border, borderSoft, text, text2, muted;
     QColor accent, accentSoft, ok, okSoft, warn, warnSoft, err, errSoft;
-    QColor grid, axis, pathHttp, pathSocks, primaryFg;
+    QColor grid, axis, pathHttp, pathSocks, primaryFg, action, actionHover;
 };
 
 const ThemeTokens& tokens(bool dark) noexcept;

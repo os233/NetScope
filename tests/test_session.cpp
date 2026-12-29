@@ -1,5 +1,6 @@
 #include "TestHarness.hpp"
 #include "SessionModel.hpp"
+#include <algorithm>
 #include <cmath>
 
 using namespace netscope;
@@ -80,6 +81,70 @@ NS_TEST(session, chart_series_grouped_by_target_and_path) {
     auto groups = model.grouped_stats(std::chrono::seconds(60), now);
     CHECK_EQ(groups.size(), 3u); // A direct, A http_proxy, B direct
     CHECK_EQ(model.target_ids().size(), 2u);
+    return 0;
+}
+
+NS_TEST(session, every_chart_prefix_matches_stable_reference) {
+    const auto now = core::Clock::now();
+    const auto start = now - std::chrono::seconds(60);
+    gui::SessionModel model;
+    std::vector<std::pair<int, double>> reference;
+    for (int i = 0; i < 200; ++i) {
+        const int second = (i * 17) % 11;
+        const bool ok = i % 7 != 0;
+        const double value = (i * 37) % 293 + 0.125;
+        auto sample = make_result("host", core::ProbePathKind::Direct, ok, value,
+                                  start + std::chrono::seconds(second));
+        model.append(std::move(sample));
+        if (ok) reference.emplace_back(second, value);
+    }
+    std::stable_sort(reference.begin(), reference.end(),
+                     [](auto a, auto b) { return a.first < b.first; });
+    auto chart = model.chart_series("host", std::chrono::seconds(60), now);
+    CHECK_EQ(chart.size(), 1u);
+    CHECK_EQ(chart.front().points.size(), reference.size() - 2);
+    std::vector<double> values;
+    for (const auto& [sec, latency] : reference) {
+        values.push_back(latency);
+        if (values.size() < 3) continue;
+        const auto& point = chart.front().points[values.size() - 3];
+        CHECK_EQ(point.t_sec, static_cast<double>(sec));
+        CHECK_EQ(point.successes, values.size());
+        CHECK_EQ(point.p50_ms, core::percentile(values, 0.50).value());
+        CHECK_EQ(point.p95_ms, core::percentile(values, 0.95).value());
+    }
+    const auto groups = model.grouped_stats(std::chrono::seconds(60), now);
+    const auto summary = model.summary(std::chrono::seconds(60), {}, {}, now);
+    CHECK_EQ(groups.size(), 1u);
+    CHECK_EQ(groups.front().p95_ms, summary.p95_ms);
+    CHECK_EQ(groups.front().p50_ms, summary.p50_ms);
+    CHECK_EQ(groups.front().p95_ms.value(), chart.front().points.back().p95_ms);
+    CHECK_EQ(groups.front().jitter_ms, summary.jitter_ms);
+    return 0;
+}
+
+NS_TEST(session, submillisecond_window_edges_and_rtt_order_agree) {
+    const auto now = core::Clock::now();
+    const auto window = std::chrono::seconds(60);
+    gui::SessionModel model;
+    const auto start = now - window;
+    const auto end = now + std::chrono::seconds(1);
+    int index = 0;
+    for (auto time : {start - std::chrono::microseconds(1), start, now, end,
+                      end + std::chrono::microseconds(1)}) {
+        auto sample = make_result("host", core::ProbePathKind::Direct, true, 10.0, time);
+        sample.icmp_rtt_ms = {static_cast<double>(index * index)};
+        model.append(std::move(sample));
+        ++index;
+    }
+    auto summary = model.summary(window, {}, {}, now);
+    const auto groups = model.grouped_stats(window, now);
+    CHECK_EQ(groups.size(), 1u);
+    CHECK_EQ(groups.front().samples, 3u);
+    CHECK_EQ(groups.front().samples, summary.samples);
+    CHECK_EQ(summary.jitter_ms.value(), 4.0);
+    CHECK_EQ(groups.front().jitter_ms, summary.jitter_ms);
+    CHECK_EQ(model.chart_series("host", window, now).front().points.size(), 1u);
     return 0;
 }
 

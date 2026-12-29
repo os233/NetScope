@@ -9,7 +9,9 @@
 #include <cmath>
 #include <atomic>
 #include <chrono>
-#include <cmath>
+#include <future>
+#include <limits>
+#include <stdexcept>
 #include <thread>
 
 using namespace netscope::core;
@@ -45,6 +47,9 @@ public:
 
 NS_TEST(core, stats_percentile_and_unknown) {
     CHECK(!percentile({10.0, 20.0}, 0.5).has_value());
+    CHECK(!percentile({1, 2, 3}, std::numeric_limits<double>::quiet_NaN()));
+    CHECK_EQ(*percentile({1, 2, 3}, 1.0), 3.0);
+    CHECK_EQ(*percentile({1, 2, 3}, 0.0), 1.0);
     CHECK_EQ(*percentile({10.0, 20.0, 30.0, 40.0}, 0.5), 25.0);
     const auto p95 = percentile({1.0, 2.0, 3.0, 4.0, 5.0}, 0.95);
     CHECK(p95.has_value() && *p95 > 4.5 && *p95 <= 5.0);
@@ -256,6 +261,20 @@ NS_TEST(core, redaction_and_time) {
     return 0;
 }
 
+NS_TEST(core, utc_history_validation_and_roundtrip) {
+    for (const std::string time : {"1969-12-31T23:59:59.999Z", "1970-01-01T00:00:00.000Z",
+                                  "2000-02-29T01:02:03.456Z", "4000-01-01T01:02:03.456Z"}) {
+        auto stamp = try_parse_time_iso(time);
+        CHECK(stamp);
+        CHECK_EQ(format_time_iso(*stamp), time);
+    }
+    for (const std::string invalid : {"2025-02-29T00:00:00Z", "2026-01-01T00:00:00.12xZ",
+                                     "2026-01-01T24:00:01Z", "2026-02-01T10:11:12.345?"}) {
+        CHECK(!try_parse_time_iso(invalid));
+    }
+    return 0;
+}
+
 NS_TEST(core, cancellation_and_bounded_concurrency) {
     CancellationToken token;
     CHECK(token.wait_for(std::chrono::milliseconds(10)));
@@ -317,6 +336,88 @@ NS_TEST(core, mask_multiple_proxy_entries) {
     CHECK(sanitized.find("fake-second") == std::string::npos);
     CHECK(sanitized.find("127.0.0.1:80") != std::string::npos);
     CHECK_EQ(redact_credentials(sanitized), sanitized);
+    return 0;
+}
+
+NS_TEST(core, scheduler_propagates_external_cancellation_to_sleeping_worker) {
+    CancellationToken caller;
+    std::promise<void> entered;
+    std::promise<bool> worker_woke;
+    auto ready = entered.get_future();
+    auto outcome = worker_woke.get_future();
+    TaskScheduler scheduler(1);
+    scheduler.submit([&](const CancellationToken& worker) {
+        entered.set_value();
+        worker_woke.set_value(!worker.wait_for(std::chrono::milliseconds(800)));
+    });
+    ready.get();
+    std::thread canceller([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        caller.cancel();
+    });
+    scheduler.wait(caller);
+    canceller.join();
+    CHECK(outcome.get());
+    return 0;
+}
+
+NS_TEST(core, scheduler_delivers_worker_exceptions_to_caller) {
+    TaskScheduler scheduler(1);
+    scheduler.submit([](const CancellationToken&) { throw std::runtime_error("worker failure"); });
+    try {
+        scheduler.wait({});
+    } catch (const std::runtime_error& e) {
+        CHECK_EQ(std::string(e.what()), "worker failure");
+        return 0;
+    }
+    return 1;
+}
+
+NS_TEST(core, cancellation_tracks_each_submission_and_notifies_once) {
+    BlockingBackend backend;
+    Engine engine(backend);
+    ProbeConfig config;
+    config.max_concurrency = 1;
+    const ProbeTarget target{"loopback", "127.0.0.1", 8080, {}, "same target"};
+    const ProxySpec a{ProbePathKind::HttpProxy, "127.0.0.1", 18080, "account", "fixture-password"};
+    const ProxySpec b{ProbePathKind::HttpProxy, "127.0.0.1", 18082, {}, {}};
+    const std::vector<ProbeJob> jobs{
+        {target, a}, {target, b}, {target, a}, {target, std::nullopt}, {target, std::nullopt}};
+    CancellationToken caller;
+    std::vector<ProbeResult> events;
+    auto results = engine.run(jobs, config, caller, [&](const auto& r) {
+        events.push_back(r);
+        if (events.size() == 1) caller.cancel();
+    });
+    CHECK_EQ(results.size(), jobs.size());
+    CHECK_EQ(events.size(), results.size());
+    CHECK(results.front().success);
+    for (std::size_t i = 1; i < jobs.size(); ++i) {
+        CHECK_EQ(events[i].error.code, ErrorCode::Cancelled);
+        CHECK_EQ(events[i].target_label, target.label);
+        CHECK_EQ(events[i].actual_path, results[i].actual_path);
+        CHECK(events[i].actual_path.find("fixture-password") == std::string::npos);
+    }
+    CHECK(events[1].actual_path.find(":18082") != std::string::npos);
+    CHECK(events[2].actual_path.find(":18080") != std::string::npos);
+    CHECK_EQ(events[3].path, ProbePathKind::Direct);
+    return 0;
+}
+
+NS_TEST(core, pre_cancelled_queue_does_not_probe_or_drop_callbacks) {
+    BlockingBackend backend;
+    Engine engine(backend);
+    const ProbeTarget target{"same", "127.0.0.1", 80, {}, "local"};
+    std::vector<ProbeJob> jobs(21, {target, std::nullopt});
+    CancellationToken token;
+    token.cancel();
+    std::size_t cancellations = 0;
+    const auto results = engine.run(jobs, {}, token, [&](const auto& r) {
+        if (!r.success && r.error.code == ErrorCode::Cancelled) ++cancellations;
+    });
+    CHECK_EQ(results.size(), jobs.size());
+    CHECK_EQ(backend.max_seen.load(), 0);
+    CHECK_EQ(cancellations, jobs.size());
     return 0;
 }
 

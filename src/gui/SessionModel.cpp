@@ -1,10 +1,9 @@
 #include "SessionModel.hpp"
-#include "Statistics.hpp"
+#include "StatisticsDetail.hpp"
 #include "Redaction.hpp"
 #include <algorithm>
-#include <cmath>
 #include <tuple>
-#include <set>
+#include <utility>
 
 namespace netscope::gui {
 
@@ -30,45 +29,43 @@ std::vector<core::WindowStats> SessionModel::grouped_stats(std::chrono::seconds 
 }
 
 SessionSummary SessionModel::summary(std::chrono::seconds window,
-                                                   const std::string& target_id,
-                                                   std::optional<core::ProbePathKind> path,
-                                                   core::TimePoint now,
-                                                   const std::string& actual_path) const {
-    const auto window_ms = std::chrono::duration_cast<core::Milliseconds>(window).count();
-    std::vector<double> latencies;
-    std::vector<double> icmp_rtts;
-    int icmp_sent = 0, icmp_received = 0;
-    SessionSummary out;
-    std::set<std::tuple<std::string, core::ProbePathKind, std::string>> identities;
+                                     const std::string& target_id,
+                                     std::optional<core::ProbePathKind> path,
+                                     core::TimePoint now,
+                                     const std::string& actual_path) const {
+    const auto start = now - window;
+    const auto end = now + std::chrono::seconds(1);
+    core::detail::WindowAccumulator totals;
+    const core::ProbeResult* first = nullptr;
+    std::string first_path;
+    bool mixed = false;
     for (const auto& r : results_) {
+        if (r.timestamp < start || r.timestamp > end) continue;
         if (!target_id.empty() && r.target_id != target_id) continue;
         if (path && r.path != *path) continue;
-        if (!actual_path.empty() && core::redact_credentials(r.actual_path) != actual_path) continue;
-        const auto age = std::chrono::duration_cast<core::Milliseconds>(now - r.timestamp).count();
-        if (age < -1000 || age > window_ms) continue;
-        identities.emplace(r.target_id, r.path, core::redact_credentials(r.actual_path));
-        ++out.samples;
-        if (r.success) {
-            ++out.successes;
-            if (auto lat = core::representative_latency_ms(r)) latencies.push_back(*lat);
-        } else {
-            ++out.error_counts[error_code_name(r.error.code)];
+        if (!mixed || !actual_path.empty()) {
+            auto endpoint = core::redact_credentials(r.actual_path);
+            if (!actual_path.empty() && endpoint != actual_path) continue;
+            if (!first) {
+                first = &r;
+                first_path = std::move(endpoint);
+            } else if (r.path != first->path || r.target_id != first->target_id || endpoint != first_path) {
+                mixed = true;
+            }
         }
-        icmp_sent += r.icmp_sent;
-        icmp_received += r.icmp_received;
-        for (double v : r.icmp_rtt_ms) icmp_rtts.push_back(v);
+        totals.add(r, !mixed);
     }
-    out.failures = out.samples - out.successes;
-    if (out.samples > 0) {
-        out.success_rate = static_cast<double>(out.successes) / static_cast<double>(out.samples);
-    }
-    if (identities.size() != 1) return out;
-    out.p50_ms = core::percentile(latencies, 0.50);
-    out.p95_ms = core::percentile(latencies, 0.95);
-    if (icmp_sent > 0) {
-        out.loss_rate = static_cast<double>(icmp_sent - icmp_received) / static_cast<double>(icmp_sent);
-    }
-    out.jitter_ms = core::mean_jitter(icmp_rtts);
+    auto stats = std::move(totals).finish(!mixed);
+    SessionSummary out;
+    out.samples = stats.samples;
+    out.successes = stats.successes;
+    out.failures = stats.samples - stats.successes;
+    if (stats.samples) out.success_rate = stats.success_rate;
+    out.error_counts = std::move(stats.error_counts);
+    out.p50_ms = stats.p50_ms;
+    out.p95_ms = stats.p95_ms;
+    out.loss_rate = stats.loss_rate;
+    out.jitter_ms = stats.jitter_ms;
     return out;
 }
 
@@ -105,13 +102,14 @@ std::vector<ChartSeries> SessionModel::chart_series(const std::string& target_id
         if (r.timestamp < start || r.timestamp > now + std::chrono::seconds(1)) continue;
         auto lat = core::representative_latency_ms(r);
         if (!lat) continue;
-        Identity key{r.path, core::redact_credentials(r.actual_path)};
-        grouped[key].emplace_back(r.timestamp, *lat);
+        grouped[{r.path, core::redact_credentials(r.actual_path)}].emplace_back(r.timestamp, *lat);
     }
     std::vector<ChartSeries> out;
+    out.reserve(grouped.size());
     for (auto& [key, successes] : grouped) {
-        std::sort(successes.begin(), successes.end(),
-                  [](const auto& a, const auto& b) { return a.first < b.first; });
+        if (successes.size() < 3) continue;
+        std::stable_sort(successes.begin(), successes.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; });
         ChartSeries s;
         s.path = key.kind;
         s.actual_path = key.actual_path;
@@ -121,18 +119,19 @@ std::vector<ChartSeries> SessionModel::chart_series(const std::string& target_id
               + short_endpoint(key.actual_path);
         std::vector<double> values;
         values.reserve(successes.size());
+        s.points.reserve(successes.size() - 2);
         for (const auto& [tp, val] : successes) {
-            values.push_back(val);
+            values.insert(std::lower_bound(values.begin(), values.end(), val), val);
             if (values.size() < 3) continue;
             const double t_sec = std::chrono::duration<double>(tp - start).count();
             ChartPoint pt;
             pt.t_sec = t_sec;
-            pt.p50_ms = *core::percentile(values, 0.50);
-            pt.p95_ms = *core::percentile(values, 0.95);
+            pt.p50_ms = *core::detail::sorted_percentile(values, 0.50);
+            pt.p95_ms = *core::detail::sorted_percentile(values, 0.95);
             pt.successes = values.size();
             s.points.push_back(pt);
         }
-        if (!s.points.empty()) out.push_back(std::move(s));
+        out.push_back(std::move(s));
     }
     return out;
 }
