@@ -11,6 +11,7 @@ add_executable(netscope_unit_tests
   test_core.cpp
   test_storage.cpp
   test_probes.cpp
+  test_cancel_async.cpp
   test_cli.cpp
   test_session.cpp
   test_fixture_abc.cpp
@@ -27,6 +28,7 @@ add_test(NAME session.unit COMMAND netscope_unit_tests session)
 add_test(NAME fixture.abc_stats COMMAND netscope_unit_tests fixture)
 add_test(NAME storage.unit COMMAND netscope_unit_tests storage)
 add_test(NAME probes.offline COMMAND netscope_unit_tests probes)
+add_test(NAME cancel_async.offline COMMAND netscope_unit_tests cancel_async)
 
 # End-to-end CLI test launches an offline loopback mock via the unit-test harness.
 add_test(NAME cli.offline_mock COMMAND netscope_unit_tests cli)

@@ -287,3 +287,15 @@ cmake --build build/bench-current --target netscope_bench --config Release --par
 | README 回环示例，用独立目录执行 `probe`、`history` 和 `export` | 直连、HTTP 代理、SOCKS5 代理均成功。CSV 与 JSON 各 3 条，实际路径和成功状态一致 | 均为 0 |
 
 两种干净构建按 [README](../README.md) 的 CMake 选项在独立目录执行。桌面测试与离屏断言分开统计。README 中的路径对比截图由 `netscope_gui_tests.exe --render` 使用模拟数据生成。此轮未进行公网探测，未改动用户历史或系统网络配置。原始录帧、调试日志与测试导出文件只保留在本地。
+
+## L. DNS / ICMP 异步取消候选（2026-12-31）
+
+以 9c97712 为基线在独立工作树开发。应用层改用 Windows 原生异步 DNS 与 ICMP 请求；取消、超时与原始错误码分别保留。取消后还未收到 OS 完成信号的请求保留必要的缓冲、事件及句柄；使用单个可停止并 join 的清理线程及时释放已完成请求，不依赖下一次探测。进程终止时不提前销毁尚可能被 OS 写回的缓冲。旧的 UI、公共接口、统计、TLS、显式代理及公网许可边界保持不变。
+
+- MSVC x64 19.44.35228 / Windows SDK 10.0.26100.0；独立 CMake 配置，关闭 GUI。CodeBuddy 初始候选编译未经验证，独立复验发现并修复编译、链接及错误映射问题。
+- 最终 Debug / Release 编译退出码 0；CTest 均 7/7，分别 8.25s / 6.72s。新增 cancel_async.offline 含 7 项通过（取消/超时、完成竞态、延迟回写资源回收、ICMP 统计和引擎模拟取消），原有回环集成测试仍通过。模拟在途取消的 200ms 断言通过。
+- 真正 OS provider 的在途 DNS/ICMP 取消时间和取消后的系统内部工作结束时刻仍未实测；取消是 best effort，应用返回不等于 OS 立即停止。没有用模拟数据宣称真实全场景 B5 达标。GUI 本轮未构建/实机验证，无公网探测、系统设置修改或用户数据操作。
+
+参考： [GetAddrInfoExCancel](https://learn.microsoft.com/en-us/windows/win32/api/ws2tcpip/nf-ws2tcpip-getaddrinfoexcancel)、[IcmpSendEcho2](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpsendecho2)、[IcmpParseReplies](https://learn.microsoft.com/en-us/windows/win32/api/icmpapi/nf-icmpapi-icmpparsereplies)。
+
+合并前补充：使用现有 Qt 6.8.3 SDK 的 Release GUI 配置、构建及 CTest 全部退出 0；8/8 组通过（含 gui.offline，16.53s）。仅离屏检查，不宣称真实桌面交互或真实 OS 在途取消完成。

@@ -35,6 +35,7 @@ target_include_directories(netscope_core PUBLIC src/core)
 if(WIN32)
   add_library(netscope_platform STATIC
     src/platform/WinHandle.cpp
+    src/platform/AsyncProbeProvider.cpp
     src/platform/SnapshotWin32.cpp
     src/platform/DnsWin32.cpp
     src/platform/IcmpWin32.cpp

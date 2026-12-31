@@ -27,18 +27,18 @@
 
 ## 2. 关键抽象（刻意保持精简）
 - `Result<T>` / `ProbeError`：错误分类 `Timeout`、`DnsFailure`、`ConnectionRefused`、`Unreachable`、`ProxyFailure`、`TlsVerificationFailed`、`HttpError`、`Cancelled`、`Unsupported`、`InvalidArgument`、`Internal`。每条结果携带 `raw_code`（Win32/WSA/WinHTTP/Schannel 错误码）与 `stage` 便于排障。
-- `CancellationToken` 共享 C++20 停止状态，重复取消安全。调度器、采样间隔、DNS 等待和异步 WinHTTP 回调使用可中断的条件变量。非阻塞 TCP 仍按剩余预算分片等待。已进入系统的同步调用有各自的退出时机，应用层取消不保证它们立即结束。
+- `CancellationToken` 共享 C++20 停止状态，重复取消安全。调度器、采样间隔及异步 WinHTTP 回调使用可中断的条件变量；DNS/ICMP 使用 Windows 原生异步请求及有界事件等待。非阻塞 TCP 按剩余预算分片等待。应用层取消不等于 OS 内部工作已立即停止；待完成的请求保持资源有效，由一个可回收的工作线程释放。
 - `TaskScheduler` 默认并发上限为 4，允许 1–16 个工作线程。每轮只按有效任务数和上限中的较小值建线程。工作线程中的异常通过等待方重新抛出。
 - `Engine::run` 用提交序号跟踪完成情况。已运行的任务按完成顺序串行交付。取消后先等在途工作线程退出，再按原提交顺序给每个未开始的任务补一条 `Cancelled` 及对应回调。同一目标、同协议不同端口和完全重复的请求都各自计数。
 - `IProbeBackend`：按 `ProbePathKind` 分发：
-  - `Direct`：WinHTTP 显式 `WINHTTP_ACCESS_TYPE_NO_PROXY` / `WINHTTP_NO_PROXY_NAME`（禁用系统代理自动继承）+ Winsock TCP + ICMP + `getaddrinfo`。
+  - `Direct`：WinHTTP 显式 `WINHTTP_ACCESS_TYPE_NO_PROXY` / `WINHTTP_NO_PROXY_NAME`（禁用系统代理自动继承）+ Winsock TCP + 异步 ICMP + `GetAddrInfoExW`。
   - `HttpProxy`：自建 Winsock HTTP/1.1 代理客户端（不经过 WinHTTP，避免代理不可达时静默回退直连）；`http://` 使用 absolute-form GET，`https://` 使用 CONNECT 隧道 + Schannel TLS（强制系统证书链与主机名校验）后发送 GET；代理凭据仅在内存以 Basic 头发送。
   - `Socks5Proxy`：显式 `socks5://host:port`，RFC1928 CONNECT（域名交代理侧解析）；HTTP 走隧道内 HTTP/1.1，HTTPS 走 Schannel TLS 并强制系统证书链验证。
 - 路径字段 `actual_path` 永远输出，任何失败都返回同一路径上的错误，**禁止静默回退**。
 
 ## 3. 探测流程（单目标单路径）
-1. 本地 DNS 阶段只处理实际连接端点。IP 字面量直接解析。允许使用主机名时，工作线程调用 `getaddrinfo`，记录首地址与首个 IPv4 地址。调用方超时或取消后会放弃迟到结果，系统解析线程仍可能继续到返回。显式代理路径只在本地处理代理端点，目标由代理侧解析。
-2. 直连 ICMP 使用首个 IPv4 地址。默认发送 5 次 `IcmpSendEcho`，间隔 100 ms，单次同步调用的超时参数最多 1000 ms。仅 IPv6 或仅要求代理转发 ICMP 时返回 `Unsupported`。没有回复时保留发送数和原始状态，后续成功的 TCP 或 HTTP 仍有独立判定。
+1. 本地 DNS 阶段只处理实际连接端点。IP 字面量直接解析。允许使用主机名时，使用 `GetAddrInfoExW`，记录首地址与首个 IPv4 地址。超时或取消时请求系统取消，保留可能仍被 OS 写回的参数与缓冲直至完成信号。显式代理路径只在本地处理代理端点，目标由代理侧解析。
+2. 直连 ICMP 使用首个 IPv4 地址。默认发送 5 次 `IcmpSendEcho2`，间隔 100 ms，单次 OS 请求超时参数最多 1000 ms，应用通过事件分片等待及取消令牌响应停止，对尚未完成的请求保留缓冲与句柄。仅 IPv6 或仅要求代理转发 ICMP 时返回 `Unsupported`。没有回复时保留发送数和原始状态，后续成功的 TCP 或 HTTP 仍有独立判定。
 3. TCP 连接阶段复用第一步的首地址，非阻塞 `connect` 后同时监视 `select` 的可写和异常集合，取 `SO_ERROR` 区分连接失败和预算耗尽。代理路径连接代理主机。
 4. `HTTP(S)`：默认请求目标 URL（或 `/`），超时内取响应状态行，记录完整响应头耗时/总耗时（兼容字段 http_ttfb_ms，不等待正文）；证书验证保持默认开启，绝不设置忽略证书错误标志。
 5. 判定 ICMP 被禁 vs 网络不通（直连路径，`icmp_interpretation`）：
